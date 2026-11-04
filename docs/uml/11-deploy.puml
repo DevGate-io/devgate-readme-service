@@ -1,0 +1,65 @@
+@startuml "Развёртывание"
+
+skinparam shadowing false
+skinparam componentStyle rectangle
+skinparam nodeFontSize 12
+skinparam ArrowColor #555555
+skinparam defaultTextAlignment center
+skinparam nodesep 45
+skinparam ranksep 65
+
+title devgate-readme-service — развёртывание (Docker / k8s)
+
+actor "Пользователь" as U
+
+node "Frontend\nNext.js" as FE
+node "Nginx Gateway :80\n(devgate-gateway)" as GW
+
+' ---- рабочие нагрузки сервиса ----
+node "devgate-readme-service — docker compose / k8s" as NS {
+  node "devgate-readme-service :8091" as APP {
+    artifact "uvicorn app.main:app" as UVICORN
+    artifact "alembic upgrade head" as MIGRATE
+  }
+  node "devgate-readme-listener" as LISTENER {
+    artifact "app.listener" as CONSUMER
+  }
+  node "devgate-readme-worker" as WORKER {
+    artifact "celery -A app.workers.celery_app\n--concurrency=1" as CELERY
+  }
+}
+
+database "devgate-readme-postgres\npostgres:16\nvolume postgres_data" as PG
+queue "rabbitmq\n(devgate-broker)" as MQ
+
+node "devgate-ollama" as OLLAMA
+node "catalog-service" as CATALOG
+node "integration-service" as INTEG
+node "user-service" as USERS
+node "audit-service" as AUDIT
+
+' ---- синхронный путь ----
+U --> FE
+FE --> GW : /readme/*
+GW --> UVICORN : proxy_pass :8091
+
+' ---- БД: все три контейнера ходят в один Postgres ----
+UVICORN --> PG : asyncpg :5432 (host :5443)
+CONSUMER --> PG : asyncpg
+CELERY --> PG : asyncpg
+MIGRATE ..> PG : схема
+
+' ---- брокер: publish/consume ----
+UVICORN --> MQ : publish readme.generate\n+ audit.exchange
+CONSUMER --> MQ : consume readme.scm.push
+CELERY --> MQ : consume readme\n+ audit.exchange
+INTEG -left-> MQ : publish scm.push
+AUDIT .up.> MQ : consume audit.exchange
+
+' ---- внешние REST-зависимости воркера ----
+CELERY -up-> OLLAMA : /api/chat
+CELERY -up-> CATALOG : REST
+CELERY -up-> USERS : REST
+CELERY --> INTEG : REST
+
+@enduml

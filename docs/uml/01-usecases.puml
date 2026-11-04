@@ -1,0 +1,76 @@
+@startuml "Use cases"
+
+'left to right direction
+skinparam shadowing false
+skinparam packageStyle rectangle
+skinparam actorStyle awesome
+skinparam ArrowColor #555555
+skinparam usecaseFontSize 12
+
+title devgate-readme-service — варианты использования
+
+actor "MEMBER\n(authenticated)" as MEMBER
+actor "ADMIN" as ADMIN
+actor "MANAGER / DEVOPS\n(reviewer)" as REVIEWER
+actor "SCM\n(GitHub / GitLab)" as SCM
+actor "Worker / Listener\n(система)" as SYSTEM
+
+rectangle "devgate-readme-service" {
+  usecase "Просмотреть текущий README\nсервиса" as UC_VIEW
+  usecase "История генераций\nи diff" as UC_HISTORY
+  usecase "Запустить генерацию\nвручную" as UC_MANUAL
+  usecase "Перегенерировать\nfailed/skipped" as UC_RETRY
+  usecase "Настроить README\n(repo, branch, режим)" as UC_SETTINGS
+  usecase "Просмотреть\npush-события" as UC_PUSHES
+  usecase "Управлять\nшаблонами" as UC_TEMPLATES
+  usecase "Проверить шаблон\n(Jinja2)" as UC_VALIDATE
+  usecase "Управлять\nLLM-провайдерами" as UC_PROVIDERS
+  usecase "Проверить соединение\nс провайдером" as UC_TEST
+  usecase "Отредактировать\nсгенерированный README" as UC_EDIT
+  usecase "Approve\n(+ commit)" as UC_APPROVE
+  usecase "Reject" as UC_REJECT
+  usecase "Генерация по push\n(scm.push)" as UC_AUTO
+  usecase "Собрать контекст\nи сгенерировать README" as UC_GEN
+  usecase "Commit README\nв репозиторий" as UC_COMMIT
+}
+
+MEMBER -down-> UC_VIEW
+MEMBER -down-> UC_HISTORY
+MEMBER -down-> UC_MANUAL
+
+ADMIN --> UC_RETRY
+ADMIN -right-> UC_SETTINGS
+ADMIN --> UC_PUSHES
+ADMIN --> UC_TEMPLATES
+ADMIN --> UC_VALIDATE
+ADMIN --> UC_PROVIDERS
+ADMIN --> UC_TEST
+ADMIN --> UC_MANUAL
+ADMIN -down-> UC_COMMIT
+ADMIN --> UC_VIEW
+ADMIN --> UC_HISTORY
+
+REVIEWER --> UC_EDIT
+REVIEWER --> UC_APPROVE
+REVIEWER --> UC_REJECT
+REVIEWER --> UC_VIEW
+REVIEWER --> UC_HISTORY
+
+SCM --> UC_AUTO
+SYSTEM --> UC_AUTO
+SYSTEM --> UC_GEN
+SYSTEM --> UC_COMMIT
+
+UC_AUTO ..> UC_GEN : <<include>>
+UC_MANUAL ..> UC_GEN : <<include>>
+UC_RETRY ..> UC_GEN : <<include>>
+UC_APPROVE ..> UC_COMMIT : <<include>>
+
+legend right
+  Ручной запуск: commit=true и force=true — только ADMIN;
+  commit при review_required -> 409.
+  Ревью (правка/approve/reject): ADMIN, MANAGER, DEVOPS;
+  правка текста сбрасывает approve.
+endlegend
+
+@enduml

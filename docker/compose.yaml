@@ -1,0 +1,111 @@
+name: devgate-readme-service
+services:
+  devgate-readme-postgres:
+    image: 'postgres:16'
+    container_name: devgate-readme-postgres
+    restart: unless-stopped
+    env_file:
+      - '../.env'
+    ports:
+      - '5443:5432'
+    networks:
+      - app_network
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U postgres']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+
+  app:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: devgate-readme-service
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    environment:
+      POSTGRES_HOST: devgate-readme-postgres
+      POSTGRES_PORT: '5432'
+      RABBITMQ_HOST: rabbitmq
+      CATALOG_SERVICE_URL: http://devgate-catalog-service:8084
+      INTEGRATION_SERVICE_URL: http://devgate-integration-service:8083
+      USER_SERVICE_URL: http://devgate-user-service:8081
+      LLM_OLLAMA_BASE_URL: http://devgate-ollama:11434
+    ports:
+      - '8091:8091'
+    networks:
+      - app_network
+    command: >
+      sh -c "alembic upgrade head &&
+             uvicorn app.main:app --host 0.0.0.0 --port 8091"
+    depends_on:
+      devgate-readme-postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'python',
+          '-c',
+          'import urllib.request; urllib.request.urlopen("http://localhost:8091/readme/health")',
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  worker:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: devgate-readme-worker
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    environment:
+      POSTGRES_HOST: devgate-readme-postgres
+      POSTGRES_PORT: '5432'
+      RABBITMQ_HOST: rabbitmq
+      CATALOG_SERVICE_URL: http://devgate-catalog-service:8084
+      INTEGRATION_SERVICE_URL: http://devgate-integration-service:8083
+      USER_SERVICE_URL: http://devgate-user-service:8081
+      LLM_OLLAMA_BASE_URL: http://devgate-ollama:11434
+    networks:
+      - app_network
+    command: celery -A app.workers.celery_app worker --loglevel=INFO --concurrency=1
+    depends_on:
+      app:
+        condition: service_healthy
+
+  listener:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: devgate-readme-listener
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    environment:
+      POSTGRES_HOST: devgate-readme-postgres
+      POSTGRES_PORT: '5432'
+      RABBITMQ_HOST: rabbitmq
+      CATALOG_SERVICE_URL: http://devgate-catalog-service:8084
+      INTEGRATION_SERVICE_URL: http://devgate-integration-service:8083
+      USER_SERVICE_URL: http://devgate-user-service:8081
+    networks:
+      - app_network
+    command: python -m app.listener
+    depends_on:
+      app:
+        condition: service_healthy
+
+networks:
+  app_network:
+    external: true
+
+volumes:
+  postgres_data:

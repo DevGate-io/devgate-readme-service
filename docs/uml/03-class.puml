@@ -1,0 +1,220 @@
+@startuml "Диаграмма классов — сущности"
+
+skinparam classAttributeIconSize 0
+skinparam classFontSize 12
+skinparam classFontStyle bold
+skinparam classArrowColor #666666
+skinparam classBorderColor #B9A88A
+skinparam nodesep 60
+skinparam ranksep 100
+skinparam shadowing false
+skinparam linetype polyline
+skinparam defaultTextAlignment left
+hide circle
+hide stereotype
+'left to right direction
+
+skinparam class {
+  BackgroundColor #FFF8E1
+}
+
+title devgate-readme-service — диаграмма классов
+
+class "PushEvent" as EVENT <<entity>> #E4F2E5 {
+  id : UUID <<PK>>
+  delivery_id : str | null
+  integration_id : UUID
+  repo_full_name : str
+  ref : str
+  branch : str
+  before_sha : str | null
+  after_sha : str
+  pusher : str | null
+  sender : str | null
+  commits : jsonb
+  created_at : datetime
+}
+
+class "PushEventTarget" as TARGET <<entity>> #E4F2E5 {
+  id : UUID <<PK>>
+  push_event_id : UUID <<FK>>
+  service_id : UUID
+  settings_id : UUID
+  status : PushTargetStatus
+  reason : str | null
+  generation_id : UUID | null
+  created_at : datetime
+}
+
+class "ReadmeSettings" as SETTINGS <<entity>> #E3EEF9 {
+  id : UUID <<PK>>
+  service_id : UUID <<UQ>>
+  integration_id : UUID | null
+  repo_full_name : str | null
+  branch : str
+  output_path : str
+  enabled : bool
+  review_required : bool
+  auto_commit : bool
+  commit_mode : CommitMode
+  commit_marker : str
+  skip_ci : bool
+  trigger_mode : TriggerMode
+  cooldown_seconds : int
+  template_id : UUID | null <<FK>>
+  provider_id : UUID | null <<FK>>
+  last_commit_sha : str | null
+  latest_seen_sha : str | null
+  last_generation_id : UUID | null
+  last_generated_at : datetime | null
+  created_by : str
+  updated_by : str
+  created_at : datetime
+  updated_at : datetime
+}
+
+class "ReadmeGeneration" as GENERATION <<entity>> #FFE7C2 {
+  id : UUID <<PK>>
+  service_id : UUID
+  branch : str
+  version : int
+  sources : jsonb | null
+  created_by : str
+  created_at : datetime
+
+  --
+  execution : GenerationExecution
+  document : GenerationDocument | null
+  template : GenerationTemplateSnapshot | null
+  llm : GenerationLlmSnapshot | null
+  review : GenerationReview
+  commit : GenerationCommit
+}
+
+class "GenerationReview" as REVIEW <<entity>> #FFF3D6 {
+  generation_id : UUID <<PK, FK>>
+  status : ReviewStatus
+  reviewed_by : str | null
+  reviewed_at : datetime | null
+  comment : str | null
+  edited_by : str | null
+  edited_at : datetime | null
+  --
+  generation : ReadmeGeneration
+}
+
+class "GenerationCommit" as COMMIT <<entity>> #FFF3D6 {
+  generation_id : UUID <<PK, FK>>
+  requested : bool
+  status : CommitStatus
+  sha : str | null
+  url : str | null
+  message : str | null
+  --
+  generation : ReadmeGeneration
+}
+
+class "GenerationExecution" as EXECUTION <<entity>> #FFF3D6 {
+  generation_id : UUID <<PK, FK>>
+  status : GenerationStatus
+  trigger : GenerationTrigger
+  trigger_ref : str | null
+  source_sha : str | null
+  task_published_at : datetime | null
+  error : text | null
+  skip_reason : str | null
+  started_at : datetime | null
+  finished_at : datetime | null
+  duration_ms : int | null
+  --
+  generation : ReadmeGeneration
+}
+
+class "GenerationDocument" as DOCUMENT <<entity>> #FFF3D6 {
+  generation_id : UUID <<PK, FK>>
+  content : text | null
+  content_sha256 : str | null
+  original_content : text | null
+  base_content : text | null
+  base_content_sha : str | null
+  previous_content_sha256 : str | null
+  diff : text | null
+  --
+  generation : ReadmeGeneration
+}
+
+class "GenerationTemplateSnapshot" as TEMPLATE_SNAPSHOT <<entity>> #FFF3D6 {
+  generation_id : UUID <<PK, FK>>
+  template_id : UUID | null
+  name : str | null
+  sha256 : str | null
+  --
+  generation : ReadmeGeneration
+}
+
+class "GenerationLlmSnapshot" as LLM_SNAPSHOT <<entity>> #FFF3D6 {
+  generation_id : UUID <<PK, FK>>
+  provider_id : UUID | null
+  kind : str | null
+  model : str | null
+  prompt_hash : str | null
+  --
+  generation : ReadmeGeneration
+}
+
+class "ReadmeTemplate" as TEMPLATE <<entity>> #EDE7F6 {
+  id : UUID <<PK>>
+  name : str
+  description : str | null
+  content : str
+  required_sections : list[str]
+  language : str
+  is_default : bool
+  is_active : bool
+  created_by : str | null
+  updated_by : str | null
+  created_at : datetime
+  updated_at : datetime
+}
+
+class "LlmProvider" as PROVIDER <<entity>> #EDE7F6 {
+  id : UUID <<PK>>
+  name : str
+  kind : str
+  base_url : str
+  model : str
+  api_key_encrypted : text | null
+  is_default : bool
+  is_active : bool
+  created_at : datetime
+  updated_at : datetime
+}
+
+class "LlmCache" as CACHE <<entity>> #EDE7F6 {
+  prompt_hash : str <<PK>>
+  provider_kind : str
+  model : str
+  response : text
+  created_at : datetime
+}
+
+EVENT *-down- TARGET
+
+SETTINGS "0..*" -down-> "0..1" TEMPLATE : template_id
+SETTINGS "0..*" -left-> "0..1" PROVIDER : provider_id
+
+GENERATION *-up- EXECUTION : execution
+GENERATION *-down- DOCUMENT : document
+GENERATION *-down- TEMPLATE_SNAPSHOT : template
+GENERATION *-right- LLM_SNAPSHOT : llm
+GENERATION *-up- REVIEW : review
+GENERATION *-left- COMMIT : comment
+
+'TARGET .down.> SETTINGS : settings_id
+'TARGET .down.> GENERATION : generation_id
+'SETTINGS .down.> GENERATION : last_generation_id
+'TEMPLATE_SNAPSHOT .up.> TEMPLATE : template_id
+'LLM_SNAPSHOT .left.> PROVIDER : provider_id
+LLM_SNAPSHOT .up.> CACHE : prompt_hash
+
+@enduml
