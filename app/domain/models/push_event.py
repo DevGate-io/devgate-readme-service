@@ -1,3 +1,5 @@
+"""Inbound push events and their per-service evaluation targets."""
+
 import uuid
 from datetime import datetime
 from typing import Any
@@ -7,6 +9,7 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.domain.models.base import Base, created_at, uuid_pk
+from app.domain.models.generation import ReadmeGeneration
 
 
 class PushEvent(Base):
@@ -58,3 +61,43 @@ class PushEventTarget(Base):
         Index("ix_push_event_targets_service", "service_id", "created_at"),
         Index("ix_push_event_targets_generation_id", "generation_id"),
     )
+
+    @classmethod
+    def for_settings(
+        cls, *, push_event_id: uuid.UUID, service_id: uuid.UUID, settings_id: uuid.UUID
+    ) -> "PushEventTarget":
+        return cls(
+            push_event_id=push_event_id,
+            service_id=service_id,
+            settings_id=settings_id,
+            status="queued",
+        )
+
+    @property
+    def has_failed(self) -> bool:
+        return self.status == "failed"
+
+    def queue(self, generation_id: uuid.UUID | None = None) -> None:
+        self.status = "queued"
+        self.reason = None
+        if generation_id is not None:
+            self.generation_id = generation_id
+
+    def skip(self, reason: str) -> None:
+        self.status = "skipped"
+        self.reason = reason
+
+    def fail(self, reason: str) -> None:
+        self.status = "failed"
+        self.reason = reason
+
+    def sync_with(self, generation: ReadmeGeneration) -> None:
+        """Mirror the generation outcome; non-terminal states leave the target as is."""
+        execution = generation.execution
+        if execution.status == "succeeded":
+            self.status = "done"
+            self.reason = None
+        elif execution.status == "skipped":
+            self.skip(execution.skip_reason or "skipped")
+        elif execution.status == "failed":
+            self.fail(execution.skip_reason or "generation_failed")

@@ -1,5 +1,9 @@
+"""User-managed README templates."""
+
 import uuid
+from collections.abc import Mapping
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import JSON, Boolean, Index, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB
@@ -35,3 +39,13 @@ class ReadmeTemplate(Base):
             sqlite_where=text("is_default"),
         ),
     )
+
+    def update(self, values: Mapping[str, Any], *, actor: str) -> None:
+        for key, value in values.items():
+            setattr(self, key, value)
+        self.updated_by = actor
+
+    def deactivate(self, *, actor: str) -> None:
+        self.is_active = False
+        self.is_default = False
+        self.updated_by = actor

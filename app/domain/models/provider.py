@@ -1,10 +1,17 @@
+"""Configured LLM providers (API keys are stored encrypted)."""
+
 import uuid
+from collections.abc import Mapping
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import Boolean, Index, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.domain.models.base import Base, created_at, updated_at, uuid_pk
+from app.domain.value_objects.llm import LlmConfig
+
+_UPDATABLE_FIELDS = ("name", "kind", "base_url", "model", "is_default", "is_active")
 
 
 class LlmProvider(Base):
@@ -30,3 +37,31 @@ class LlmProvider(Base):
             sqlite_where=text("is_default"),
         ),
     )
+
+    @property
+    def has_api_key(self) -> bool:
+        return bool(self.api_key_encrypted)
+
+    def update(self, values: Mapping[str, Any]) -> None:
+        for key in _UPDATABLE_FIELDS:
+            if key in values:
+                setattr(self, key, values[key])
+        if values.get("base_url"):
+            self.base_url = str(values["base_url"]).rstrip("/")
+
+    def replace_api_key(self, encrypted: str | None) -> None:
+        self.api_key_encrypted = encrypted
+
+    def deactivate(self) -> None:
+        self.is_active = False
+        self.is_default = False
+
+    def llm_config(self, api_key: str | None) -> LlmConfig:
+        return LlmConfig(
+            kind=self.kind,
+            base_url=self.base_url,
+            model=self.model,
+            api_key=api_key,
+            provider_id=str(self.id),
+            provider_name=self.name,
+        )

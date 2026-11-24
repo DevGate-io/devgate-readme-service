@@ -9,9 +9,3 @@ class LlmConfig:
     api_key: str | None = None
     provider_id: str | None = None
     provider_name: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class LlmResponse:
-    content: str
-    cached: bool

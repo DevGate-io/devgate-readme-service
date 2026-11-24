@@ -1,14 +1,15 @@
 """README template rendering policy (sandboxed Jinja2)."""
 
 import re
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
 from typing import Any
 
 from jinja2 import StrictUndefined, TemplateSyntaxError, meta
 from jinja2.exceptions import SecurityError
 from jinja2.sandbox import SandboxedEnvironment
 
-MAX_TEMPLATE_LENGTH = 50_000
+from app.domain.errors import TemplateValidationError
 
 DEFAULT_REQUIRED_SECTIONS = ["О проекте", "Возможности", "Быстрый старт", "Конфигурация"]
 
@@ -75,63 +76,74 @@ class RenderedTemplate:
     instructions: list[str]
 
 
-def _environment() -> SandboxedEnvironment:
-    env = SandboxedEnvironment(undefined=StrictUndefined, autoescape=False)
-    env.filters["code"] = lambda value: f"`{value}`"
-    return env
+@dataclass(slots=True)
+class _FillMarkers:
+    """Callable bound to ``fill()``: records an instruction and emits its marker."""
+
+    instructions: list[str] = field(default_factory=list)
+
+    def __call__(self, instruction: str) -> str:
+        self.instructions.append(instruction)
+        return f"<!--AI:{len(self.instructions)}-->"
 
 
-def builtin_template() -> str:
-    return DEFAULT_TEMPLATE
+class ReadmeTemplateEngine:
+    """Sandboxed Jinja2 engine for README skeletons.
 
+    ``fill("instruction")`` leaves an ``<!--AI:n-->`` marker for the LLM and
+    ``render_env()``/``env_table`` render a table of env names without values.
+    ``include``/``extends``/``import`` are forbidden.
+    """
 
-def render_env(env_keys: list[str]) -> str:
-    if not env_keys:
-        return "_Переменные окружения не найдены._"
-    lines = ["| Переменная | Назначение |", "|---|---|"]
-    for key in env_keys:
-        lines.append(f"| `{key}` | _уточняется_ |")
-    return "\n".join(lines)
+    MAX_LENGTH = 50_000
+    _FORBIDDEN_TAGS = re.compile(r"\{%\s*(include|extends|import|from)\b")
 
+    def builtin(self) -> str:
+        return DEFAULT_TEMPLATE
 
-def validate_template(content: str) -> None:
-    if not content.strip():
-        raise ValueError("template content is empty")
-    if len(content) > MAX_TEMPLATE_LENGTH:
-        raise ValueError(f"template is longer than {MAX_TEMPLATE_LENGTH} characters")
-    if re.search(r"\{%\s*(include|extends|import|from)\b", content):
-        raise ValueError("template includes/extends/imports are not allowed")
+    def validate(self, content: str) -> None:
+        if not content.strip():
+            raise TemplateValidationError("template content is empty")
+        if len(content) > self.MAX_LENGTH:
+            raise TemplateValidationError(f"template is longer than {self.MAX_LENGTH} characters")
+        if self._FORBIDDEN_TAGS.search(content):
+            raise TemplateValidationError("template includes/extends/imports are not allowed")
 
-    env = _environment()
-    try:
-        parsed = env.parse(content)
-        meta.find_undeclared_variables(parsed)
-    except TemplateSyntaxError as exc:
-        raise ValueError(f"invalid Jinja2 template: {exc.message}") from exc
-    except SecurityError as exc:
-        raise ValueError(f"unsafe Jinja2 template: {exc}") from exc
+        try:
+            meta.find_undeclared_variables(self._environment().parse(content))
+        except TemplateSyntaxError as exc:
+            raise TemplateValidationError(f"invalid Jinja2 template: {exc.message}") from exc
+        except SecurityError as exc:
+            raise TemplateValidationError(f"unsafe Jinja2 template: {exc}") from exc
 
+    def render(self, content: str, facts: Mapping[str, Any]) -> RenderedTemplate:
+        self.validate(content)
+        markers = _FillMarkers()
 
-def render_template(content: str, facts: dict[str, Any]) -> RenderedTemplate:
-    validate_template(content)
-    instructions: list[str] = []
-    counter = 0
+        env = self._environment()
+        env.globals["fill"] = markers
+        env.globals["render_env"] = self.env_table
+        env.filters["env_table"] = self.env_table
+        try:
+            rendered = env.from_string(content).render(facts=facts)
+        except TemplateSyntaxError as exc:
+            raise TemplateValidationError(f"invalid Jinja2 template: {exc.message}") from exc
+        except Exception as exc:
+            raise TemplateValidationError(f"template render failed: {exc}") from exc
 
-    def fill(instruction: str) -> str:
-        nonlocal counter
-        counter += 1
-        instructions.append(instruction)
-        return f"<!--AI:{counter}-->"
+        return RenderedTemplate(content=rendered.strip() + "\n", instructions=markers.instructions)
 
-    env = _environment()
-    env.globals["fill"] = fill
-    env.globals["render_env"] = lambda keys: render_env(list(keys))
-    env.filters["env_table"] = lambda keys: render_env(list(keys))
-    try:
-        rendered = env.from_string(content).render(facts=facts)
-    except TemplateSyntaxError as exc:
-        raise ValueError(f"invalid Jinja2 template: {exc.message}") from exc
-    except Exception as exc:
-        raise ValueError(f"template render failed: {exc}") from exc
+    @staticmethod
+    def env_table(env_keys: Iterable[str]) -> str:
+        keys = list(env_keys)
+        if not keys:
+            return "_Переменные окружения не найдены._"
+        lines = ["| Переменная | Назначение |", "|---|---|"]
+        lines.extend(f"| `{key}` | _уточняется_ |" for key in keys)
+        return "\n".join(lines)
 
-    return RenderedTemplate(content=rendered.strip() + "\n", instructions=instructions)
+    @staticmethod
+    def _environment() -> SandboxedEnvironment:
+        env = SandboxedEnvironment(undefined=StrictUndefined, autoescape=False)
+        env.filters["code"] = lambda value: f"`{value}`"
+        return env

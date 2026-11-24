@@ -75,6 +75,13 @@ class DuplicateEntityError(ConflictError):
         super().__init__("CONFLICT", message)
 
 
+class PersistenceConflictError(ConflictError):
+    """A write violated a uniqueness constraint (e.g. a concurrent duplicate insert)."""
+
+    def __init__(self, message: str = "persistence conflict") -> None:
+        super().__init__("persistence_conflict", message)
+
+
 class GenerationError(ConflictError):
     """A generation use case cannot be executed in the current state."""
 
