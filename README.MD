@@ -60,18 +60,20 @@ cooldown 120 секунд. При включённом ревью `auto_commit` 
 
 ## Архитектура
 
-Сервис разделён на слои (зависимости направлены внутрь, `domain` не знает про HTTP и БД-сессии):
+Сервис разделён на слои (зависимости направлены внутрь, `domain` не знает про HTTP и БД-сессии,
+`application` не импортирует `infrastructure` — только порты):
 
 | Слой | Каталог | Содержимое |
 |---|---|---|
-| Domain | `app/domain/` | ошибки, enum'ы, политики (supersede/fingerprint/commit message), Markdown-валидация, sandboxed Jinja2, value objects, SQLAlchemy-сущности по агрегатам (`domain/models/`) |
-| Application | `app/application/` | DTO, мапперы и use cases: `generation_service`, `commit_service`, `context_service`, `push_service`, `review_service`, `settings_service`, `template_service`, `provider_service` |
-| Infrastructure | `app/infrastructure/` | PostgreSQL-сессия, HTTP-клиенты catalog/integration/user, LLM-клиент и кэш, RabbitMQ (audit/push), JWT/service-токен, AES-256-GCM |
-| Presentation | `app/presentation/api/` | FastAPI-роутеры по агрегатам, зависимости RBAC, обработчики доменных ошибок → `{"code","message"}` |
-| Bootstrap | `app/main.py`, `app/listener.py`, `workers/` | сборка приложения, entrypoint listener'а, Celery-задачи |
+| Domain | `app/domain/` | агрегаты с поведением (`domain/models/`: переходы статусов генерации, правила ревью/коммита, политики настроек), `MarkdownValidator`, `ReadmeTemplateEngine` (sandboxed Jinja2), ошибки, enum'ы, value objects |
+| Application | `app/application/` | порты (`ports/`: репозитории + Unit of Work, LLM, аудит, очередь, блокировки, шлюзы), DTO, мапперы и use cases по пакетам: `generation/`, `commit/`, `context/`, `push/`, а также review/settings/template/provider-сервисы |
+| Infrastructure | `app/infrastructure/` | адаптеры портов: SQLAlchemy UoW и репозитории, advisory lock, HTTP-клиенты catalog/integration/user, LLM-адаптеры (Ollama, OpenAI-compatible) за `LlmGateway`, RabbitMQ (audit/push), Celery-очередь, JWT/service-токен, AES-256-GCM |
+| Presentation | `app/presentation/api/` | FastAPI-роутеры по агрегатам, зависимости (контейнер, UoW, RBAC), обработчики доменных ошибок → `{"code","message"}` |
+| Bootstrap | `app/container.py`, `app/main.py`, `app/listener.py`, `workers/` | composition root (единственное место сборки зависимостей), фабрика приложения, entrypoint listener'а, Celery-задачи |
 
-Application-сервисы работают с `AsyncSession` напрямую (без отдельного слоя репозиториев);
-роутеры содержат только HTTP/RBAC/маппинг.
+Application-сервисы получают зависимости через конструктор (их собирает `Container`), а
+`UnitOfWork` — аргументом метода; SQL живёт только в репозиториях. Роутеры содержат только
+HTTP/RBAC/маппинг.
 
 ## API
 
@@ -156,7 +158,7 @@ Listener и Celery worker не имеют пользовательской се�
 | `SCM_EXCHANGE` / `SCM_ROUTING_KEY` / `SCM_QUEUE` | `scm.events` / `scm.push` / `readme.scm.push` | контракт push-событий |
 | `CATALOG_SERVICE_URL` / `INTEGRATION_SERVICE_URL` / `USER_SERVICE_URL` | локальные порты 8084/8083/8081 | upstream |
 | `README_CREDENTIALS_KEY` | — | base64 32 байта для AES-256-GCM ключей провайдеров |
-| `LLM_DEFAULT_PROVIDER` | `ollama` | `ollama` или `openai` |
+| `LLM_DEFAULT_PROVIDER` | `ollama` (в k8s — `openai`) | `ollama` или `openai`; провайдеры обычно задаются в админке `/admin/readme` |
 | `LLM_OLLAMA_BASE_URL` / `LLM_OLLAMA_MODEL` | `http://localhost:11434` / qwen2.5-coder | локальная LLM |
 | `LLM_API_BASE_URL` / `LLM_API_MODEL` / `LLM_API_KEY` | OpenAI-compatible | fallback-провайдер |
 | `README_COMMIT_AUTHOR_NAME/EMAIL` | `DevGate` / `devgate@devgate.local` | автор коммита |

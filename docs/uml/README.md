@@ -7,7 +7,7 @@
 |---|---|---|
 | `01-usecases.puml` | Use case | Роли (MEMBER, ADMIN, MANAGER/DEVOPS) и варианты использования: генерация, ревью, настройки, шаблоны, провайдеры |
 | `02-components.puml` | Компонентная | Внутренние компоненты сервиса и его связи с gateway, RabbitMQ, PostgreSQL, catalog/integration/user, LLM, audit |
-| `03-class.puml` | Классов | Сущности домена и их связи: конфигурация сервиса, агрегат генерации (ядро + 6 таблиц-частей), SCM-события |
+| `03-class.puml` | Классов | Сущности домена, их поведение (методы агрегатов) и связи: конфигурация сервиса, агрегат генерации (ядро + 6 таблиц-частей), SCM-события |
 | `04-activity-generation.puml` | Активностей | Сквозной поток: push → listener → генерация в воркере → ревью → commit (swimlanes по участникам) |
 | `05-sequence-push.puml` | Последовательности | Приём SCM-push: webhook, RabbitMQ, дедупликация, оценка настроек, постановка генерации в Celery |
 | `06-sequence-generation.puml` | Последовательности | Работа воркера: advisory lock, сбор контекста, шаблон, LLM и кэш, валидация Markdown, commit-gate, follow-up |
@@ -16,6 +16,7 @@
 | `09-state-generation.puml` | Состояний | Жизненный цикл генерации: `status` + `review_status` + `commit_status` и правила переходов |
 | `10-er.puml` | ER | Схема БД `devgate_readme`: 13 таблиц (+ внешняя сущность `catalog-service`), FK и логические (opaque) связи |
 | `11-deploy.puml` | Развёртывания | Docker/k8s: gateway, app, worker, listener, PostgreSQL, RabbitMQ, внешние сервисы |
+| `12-class-services.puml` | Классов | Сервисы приложения, порты (`application/ports`) и их адаптеры; стратегии (`DependencyParser`, `CommandDetector`, `HttpLlmAdapter`), исключения-исходы `StepFailed`/`StepSkipped`, composition root |
 
 ## Как рендерить
 

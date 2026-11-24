@@ -44,6 +44,11 @@ class "PushEventTarget" as TARGET <<entity>> #E4F2E5 {
   reason : str | null
   generation_id : UUID | null
   created_at : datetime
+  --
+  {static} for_settings(push_event_id, service_id, settings_id)
+  queue(generation_id?)
+  skip(reason) / fail(reason)
+  sync_with(generation)
 }
 
 class "ReadmeSettings" as SETTINGS <<entity>> #E3EEF9 {
@@ -71,6 +76,17 @@ class "ReadmeSettings" as SETTINGS <<entity>> #E3EEF9 {
   updated_by : str
   created_at : datetime
   updated_at : datetime
+  --
+  {static} create(service_id, actor)
+  fingerprint() : tuple
+  is_stale_for(generation) : bool
+  should_auto_commit(generation) : bool
+  unprocessed_push_after(generation) : str | null
+  cooldown_active(last_generated_at) : bool
+  ensure_can_commit(generation)
+  commit_message_for(generation) : str
+  reconfigure(values, actor)
+  observe_push(sha) / record_draft(id) / record_commit(sha, id)
 }
 
 class "ReadmeGeneration" as GENERATION <<entity>> #FFE7C2 {
@@ -89,6 +105,16 @@ class "ReadmeGeneration" as GENERATION <<entity>> #FFE7C2 {
   llm : GenerationLlmSnapshot | null
   review : GenerationReview
   commit : GenerationCommit
+  --
+  {static} queue(service_id, branch, version, trigger, ...)
+  start() / finish() / fail(reason, error) / skip(reason)
+  snapshot_template(...) / snapshot_llm(...) / record_prompt_hash(hash)
+  attach_document(content, output_path, base_content, ...)
+  complete_draft(review_required)
+  review_conflict() : str | null
+  ensure_editable() / ensure_ready_for_commit()
+  edit_content(content, ...) / approve(actor, comment) / reject(actor, comment)
+  begin_commit(message) / mark_committed(sha, url) / mark_commit_failed(reason, error)
 }
 
 class "GenerationReview" as REVIEW <<entity>> #FFF3D6 {

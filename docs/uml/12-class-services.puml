@@ -1,0 +1,212 @@
+@startuml "Диаграмма классов — сервисы, порты, адаптеры"
+
+skinparam classAttributeIconSize 0
+skinparam classFontSize 12
+skinparam shadowing false
+skinparam linetype ortho
+skinparam packageStyle rectangle
+skinparam nodesep 40
+skinparam ranksep 60
+hide empty members
+hide circle
+
+title devgate-readme-service — сервисы приложения, порты и адаптеры
+
+package "presentation / workers / listener" #F5F5F5 {
+  class "routers/*" as ROUTERS
+  class "readme.generate (Celery)" as TASK
+  class ScmPushConsumer
+}
+
+package "application.services" #E3EEF9 {
+  package "generation" {
+    class ManualGenerationService {
+      start(uow, service_id, body, actor, role)
+      retry(uow, generation_id, actor)
+    }
+    class GenerationQueryService
+    class GenerationFactory {
+      create(uow, settings_id, GenerationOrder)
+    }
+    class GenerationDispatcher {
+      dispatch(generation_id, mark_failed)
+    }
+    class GenerationRunner {
+      run(generation_id)
+      mark_failed(generation_id, reason, error)
+    }
+    class GenerationPipeline {
+      execute(uow, generation_id, auth)
+    }
+    class TemplateResolver
+    class ProviderResolver
+    class ReadmeComposer
+    class ReadmePromptBuilder
+    class LlmReadmeWriter
+    class DraftFinalizer
+    class FollowUpScheduler
+    class GenerationOutcomes {
+      fail(uow, generation, reason, error)
+      skip(uow, generation, reason)
+      sync_push_target(uow, generation)
+    }
+    abstract class GenerationAborted {
+      record(outcomes, uow, generation)
+    }
+    class StepFailed
+    class StepSkipped
+  }
+  package "commit" {
+    class CommitGate {
+      commit(uow, generation, actor_id)
+    }
+    class CommitService {
+      commit(uow, generation, settings, ...)
+    }
+  }
+  package "context" {
+    class ContextService {
+      collect(ContextRequest) : CollectedContext
+    }
+    class CatalogContextLoader
+    class RepositoryContextLoader
+    class RepositoryAnalyzer
+    class DependencyAnalyzer
+    abstract class DependencyParser
+    class CommandAnalyzer
+    abstract class CommandDetector
+  }
+  package "push" {
+    class PushService {
+      process(ScmPushMessage)
+    }
+    class PushTargetPlanner
+    class PushTriggerPolicy
+  }
+  class ReviewService
+  class SettingsService
+  class TemplateService
+  class ProviderService
+  class AuditTrail
+}
+
+package "application.ports" #FFF3D6 {
+  interface UnitOfWorkFactory
+  interface UnitOfWork {
+    generations / settings / push_events
+    templates / providers / llm_cache
+    flush() / commit() / rollback() / refresh()
+  }
+  interface LlmClient
+  interface AuditPublisher
+  interface TaskQueue
+  interface LockManager
+  interface SecretCipher
+  interface ServiceCredentials
+  interface CatalogGateway
+  interface TeamDirectory
+  interface RepositoryReader
+  interface RepositoryWriter
+}
+
+package "infrastructure" #E4F2E5 {
+  class SqlAlchemyUnitOfWorkFactory
+  class SqlAlchemyUnitOfWork
+  class "repositories/*" as REPOS
+  class AdvisoryLockManager
+  class LlmGateway
+  abstract class HttpLlmAdapter
+  class OllamaAdapter
+  class OpenAiCompatibleAdapter
+  class RabbitAuditPublisher
+  class CeleryTaskQueue
+  class AesGcmSecretCipher
+  class ServiceTokenIssuer
+  class CatalogClient
+  class UserClient
+  class IntegrationClient
+}
+
+class Container <<composition root>> #FFE7C2
+
+' --- driving side
+ROUTERS --> ManualGenerationService
+ROUTERS --> GenerationQueryService
+ROUTERS --> ReviewService
+ROUTERS --> SettingsService
+TASK --> GenerationRunner
+ScmPushConsumer --> PushService
+
+' --- generation
+ManualGenerationService --> GenerationFactory
+ManualGenerationService --> GenerationDispatcher
+GenerationRunner --> GenerationPipeline
+GenerationRunner ..> LockManager
+GenerationPipeline --> TemplateResolver
+GenerationPipeline --> ProviderResolver
+GenerationPipeline --> ContextService
+GenerationPipeline --> ReadmeComposer
+GenerationPipeline --> DraftFinalizer
+GenerationPipeline --> FollowUpScheduler
+GenerationPipeline ..> GenerationAborted : catches
+GenerationAborted <|-- StepFailed
+GenerationAborted <|-- StepSkipped
+ReadmeComposer --> ReadmePromptBuilder
+ReadmeComposer --> LlmReadmeWriter
+LlmReadmeWriter ..> LlmClient
+ProviderResolver ..> SecretCipher
+DraftFinalizer --> CommitService
+DraftFinalizer --> GenerationOutcomes
+FollowUpScheduler --> GenerationFactory
+FollowUpScheduler --> GenerationDispatcher
+GenerationDispatcher ..> TaskQueue
+GenerationOutcomes --> AuditTrail
+
+' --- commit / review
+ReviewService --> CommitGate
+CommitGate --> CommitService
+CommitGate ..> ServiceCredentials
+CommitService ..> RepositoryWriter
+AuditTrail ..> AuditPublisher
+
+' --- context
+ContextService --> CatalogContextLoader
+ContextService --> RepositoryContextLoader
+ContextService --> RepositoryAnalyzer
+RepositoryAnalyzer --> DependencyAnalyzer
+RepositoryAnalyzer --> CommandAnalyzer
+DependencyAnalyzer o-- "*" DependencyParser
+CommandAnalyzer o-- "*" CommandDetector
+CatalogContextLoader ..> CatalogGateway
+CatalogContextLoader ..> TeamDirectory
+RepositoryContextLoader ..> RepositoryReader
+
+' --- push
+PushService --> PushTargetPlanner
+PushService --> GenerationDispatcher
+PushService ..> UnitOfWorkFactory
+PushTargetPlanner --> PushTriggerPolicy
+PushTargetPlanner --> GenerationFactory
+
+' --- adapters implement ports
+UnitOfWorkFactory <|.. SqlAlchemyUnitOfWorkFactory
+UnitOfWork <|.. SqlAlchemyUnitOfWork
+SqlAlchemyUnitOfWork *-- REPOS
+LockManager <|.. AdvisoryLockManager
+LlmClient <|.. LlmGateway
+LlmGateway o-- "*" HttpLlmAdapter
+HttpLlmAdapter <|-- OllamaAdapter
+HttpLlmAdapter <|-- OpenAiCompatibleAdapter
+AuditPublisher <|.. RabbitAuditPublisher
+TaskQueue <|.. CeleryTaskQueue
+SecretCipher <|.. AesGcmSecretCipher
+ServiceCredentials <|.. ServiceTokenIssuer
+CatalogGateway <|.. CatalogClient
+TeamDirectory <|.. UserClient
+RepositoryReader <|.. IntegrationClient
+RepositoryWriter <|.. IntegrationClient
+
+Container ..> SqlAlchemyUnitOfWorkFactory : builds
+Container ..> GenerationRunner : builds
+
+@enduml
