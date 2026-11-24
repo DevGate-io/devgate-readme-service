@@ -1,0 +1,160 @@
+"""One generation run inside the service/branch lock.
+
+Supersede is checked twice: before the expensive context collection and again
+after the LLM call (in ``DraftFinalizer``).
+"""
+
+import uuid
+from typing import Any
+
+from app.application.ports import ServiceCredentials, UnitOfWork
+from app.application.services.context import ContextRequest, ContextService, RepositoryRef
+from app.application.services.generation.aborts import GenerationAborted, StepFailed, StepSkipped
+from app.application.services.generation.composer import ReadmeComposer
+from app.application.services.generation.finalizer import DraftFinalizer
+from app.application.services.generation.followup import FollowUpScheduler
+from app.application.services.generation.outcomes import GenerationOutcomes
+from app.application.services.generation.resolvers import (
+    ProviderResolver,
+    ResolvedProvider,
+    ResolvedTemplate,
+    TemplateResolver,
+)
+from app.domain.errors import ContextError, GenerationError
+from app.domain.models import ReadmeGeneration, ReadmeSettings
+
+
+class GenerationPipeline:
+    def __init__(
+        self,
+        *,
+        credentials: ServiceCredentials,
+        templates: TemplateResolver,
+        providers: ProviderResolver,
+        context: ContextService,
+        composer: ReadmeComposer,
+        finalizer: DraftFinalizer,
+        outcomes: GenerationOutcomes,
+        followups: FollowUpScheduler,
+    ) -> None:
+        self._credentials = credentials
+        self._templates = templates
+        self._providers = providers
+        self._context = context
+        self._composer = composer
+        self._finalizer = finalizer
+        self._outcomes = outcomes
+        self._followups = followups
+
+    async def execute(
+        self, uow: UnitOfWork, generation_id: uuid.UUID, auth_header: str | None
+    ) -> None:
+        generation = await uow.generations.get(generation_id)
+        if generation is None or not generation.is_queued:
+            return
+        generation.start()
+        await uow.commit()
+
+        settings = await uow.settings.get_by_service(generation.service_id)
+        if settings is None:
+            await self._outcomes.fail(
+                uow, generation, "settings_not_found", "settings were deleted"
+            )
+            return
+
+        try:
+            await self._produce(uow, generation, settings, auth_header)
+        except GenerationAborted as abort:
+            await abort.record(self._outcomes, uow, generation)
+        await self._followups.schedule_after(uow, settings, generation)
+
+    async def _produce(
+        self,
+        uow: UnitOfWork,
+        generation: ReadmeGeneration,
+        settings: ReadmeSettings,
+        auth_header: str | None,
+    ) -> None:
+        initial_fingerprint = settings.fingerprint()
+        if settings.is_stale_for(generation):
+            raise StepSkipped("superseded")
+
+        template, provider = await self._resolve(uow, generation, settings)
+        auth = auth_header or self._credentials.auth_header()
+        try:
+            context = await self._context.collect(
+                ContextRequest(
+                    service_id=generation.service_id,
+                    repository=RepositoryRef(
+                        integration_id=settings.integration_id or uuid.UUID(int=0),
+                        repo_full_name=settings.repo_full_name or "",
+                        branch=generation.branch,
+                    ),
+                    output_path=settings.output_path,
+                    auth_header=auth,
+                    push_commits=await self._push_commits(uow, generation, settings),
+                )
+            )
+        except ContextError as exc:
+            raise StepFailed("context_failed", str(exc)) from exc
+
+        draft = await self._composer.compose(
+            uow,
+            generation=generation,
+            settings=settings,
+            template=template,
+            provider=provider,
+            context=context,
+        )
+        generation.attach_document(
+            content=draft.content,
+            output_path=settings.output_path,
+            base_content=context.existing_readme,
+            base_content_sha=context.base_content_sha,
+            previous_content_sha256=await uow.generations.previous_content_sha(generation),
+        )
+        generation.sources = draft.sources
+
+        await self._finalizer.finalize(
+            uow,
+            generation,
+            settings,
+            initial_fingerprint=initial_fingerprint,
+            auth_header=auth,
+            target_label=context.display_name or str(generation.service_id),
+        )
+
+    async def _resolve(
+        self, uow: UnitOfWork, generation: ReadmeGeneration, settings: ReadmeSettings
+    ) -> tuple[ResolvedTemplate, ResolvedProvider]:
+        try:
+            template = await self._templates.resolve(
+                uow, settings, generation.requested_template_id
+            )
+            provider = await self._providers.resolve(
+                uow, settings, generation.requested_provider_id
+            )
+        except GenerationError as exc:
+            raise StepFailed(exc.code, str(exc)) from exc
+
+        generation.snapshot_template(
+            template_id=template.template_id,
+            name=template.name,
+            content_sha256=template.content_sha256,
+        )
+        generation.snapshot_llm(
+            provider_id=provider.provider_id,
+            kind=provider.config.kind,
+            model=provider.config.model,
+        )
+        return template, provider
+
+    @staticmethod
+    async def _push_commits(
+        uow: UnitOfWork, generation: ReadmeGeneration, settings: ReadmeSettings
+    ) -> list[dict[str, Any]] | None:
+        source_sha = generation.execution.source_sha
+        if not source_sha or not settings.repo_full_name:
+            return None
+        event = await uow.push_events.latest_for_commit(settings.repo_full_name, source_sha)
+        return event.commits if event is not None else None

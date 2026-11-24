@@ -1,9 +1,6 @@
-"""LLM provider use cases."""
+"""LLM provider use cases. API keys are encrypted at rest and only ever shown masked."""
 
 import uuid
-
-from sqlalchemy import select, update
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.dto.providers import (
     ProviderCreate,
@@ -12,6 +9,7 @@ from app.application.dto.providers import (
     ProviderUpdate,
 )
 from app.application.mappers import provider_response
+from app.application.ports import LlmClient, SecretCipher, UnitOfWork
 from app.domain.errors import (
     BadRequestError,
     CryptoNotConfigured,
@@ -19,44 +17,29 @@ from app.domain.errors import (
     NotFoundError,
 )
 from app.domain.models import LlmProvider
-from app.infrastructure.llm import LlmConfig, test_provider
-from app.infrastructure.security.crypto import decrypt_secret, encrypt_secret
+from app.domain.secrets import mask_secret
 
 
 class ProviderService:
+    def __init__(self, cipher: SecretCipher, llm: LlmClient) -> None:
+        self._cipher = cipher
+        self._llm = llm
+
     async def list_providers(
-        self, session: AsyncSession, *, include_inactive: bool = False
+        self, uow: UnitOfWork, *, include_inactive: bool = False
     ) -> list[ProviderResponse]:
-        stmt = select(LlmProvider)
-        if not include_inactive:
-            stmt = stmt.where(LlmProvider.is_active.is_(True))
-        rows = (
-            await session.scalars(stmt.order_by(LlmProvider.is_default.desc(), LlmProvider.name))
-        ).all()
-        return [provider_response(row) for row in rows]
+        rows = await uow.providers.list_all(include_inactive=include_inactive)
+        return [self._response(row) for row in rows]
 
-    async def get_provider(
-        self, session: AsyncSession, provider_id: uuid.UUID
-    ) -> ProviderResponse:
-        row = await self._get_row(session, provider_id)
-        return provider_response(row)
+    async def get_provider(self, uow: UnitOfWork, provider_id: uuid.UUID) -> ProviderResponse:
+        return self._response(await self._get_row(uow, provider_id))
 
-    async def create_provider(
-        self, session: AsyncSession, body: ProviderCreate
-    ) -> ProviderResponse:
-        exists = await session.scalar(select(LlmProvider.id).where(LlmProvider.name == body.name))
-        if exists is not None:
+    async def create_provider(self, uow: UnitOfWork, body: ProviderCreate) -> ProviderResponse:
+        if await uow.providers.name_taken(body.name):
             raise DuplicateEntityError("provider name already exists")
-
-        encrypted = None
-        if body.api_key:
-            try:
-                encrypted = encrypt_secret(body.api_key)
-            except CryptoNotConfigured as exc:
-                raise BadRequestError(str(exc)) from exc
-
+        encrypted = self._encrypt(body.api_key) if body.api_key else None
         if body.is_default:
-            await session.execute(update(LlmProvider).values(is_default=False))
+            await uow.providers.clear_default()
 
         row = LlmProvider(
             name=body.name,
@@ -67,80 +50,77 @@ class ProviderService:
             is_default=body.is_default,
             is_active=True,
         )
-        session.add(row)
-        await session.commit()
-        await session.refresh(row)
-        return provider_response(row)
+        uow.providers.add(row)
+        await uow.commit()
+        await uow.refresh(row)
+        return self._response(row)
 
     async def update_provider(
-        self, session: AsyncSession, provider_id: uuid.UUID, body: ProviderUpdate
+        self, uow: UnitOfWork, provider_id: uuid.UUID, body: ProviderUpdate
     ) -> ProviderResponse:
-        row = await self._get_row(session, provider_id, include_inactive=True)
+        row = await self._get_row(uow, provider_id, include_inactive=True)
         values = body.model_dump(exclude_unset=True)
 
-        if "name" in values and values["name"] != row.name:
-            exists = await session.scalar(
-                select(LlmProvider.id).where(
-                    LlmProvider.name == values["name"], LlmProvider.id != row.id
-                )
-            )
-            if exists is not None:
-                raise DuplicateEntityError("provider name already exists")
-
+        if (
+            "name" in values
+            and values["name"] != row.name
+            and await uow.providers.name_taken(values["name"], exclude_id=row.id)
+        ):
+            raise DuplicateEntityError("provider name already exists")
         if body.clear_api_key:
-            row.api_key_encrypted = None
-
-        if "api_key" in values and values["api_key"]:
-            try:
-                row.api_key_encrypted = encrypt_secret(values["api_key"])
-            except CryptoNotConfigured as exc:
-                raise BadRequestError(str(exc)) from exc
-
+            row.replace_api_key(None)
+        if values.get("api_key"):
+            row.replace_api_key(self._encrypt(values["api_key"]))
         if values.get("is_default") is True and not row.is_default:
-            await session.execute(update(LlmProvider).values(is_default=False))
+            await uow.providers.clear_default()
 
-        for key in ("name", "kind", "base_url", "model", "is_default", "is_active"):
-            if key in values:
-                setattr(row, key, values[key])
-        if "base_url" in values and values["base_url"]:
-            row.base_url = values["base_url"].rstrip("/")
+        row.update(values)
+        await uow.commit()
+        await uow.refresh(row)
+        return self._response(row)
 
-        await session.commit()
-        await session.refresh(row)
-        return provider_response(row)
-
-    async def delete_provider(self, session: AsyncSession, provider_id: uuid.UUID) -> None:
-        row = await self._get_row(session, provider_id, include_inactive=True)
-        row.is_active = False
-        row.is_default = False
-        await session.commit()
+    async def delete_provider(self, uow: UnitOfWork, provider_id: uuid.UUID) -> None:
+        row = await self._get_row(uow, provider_id, include_inactive=True)
+        row.deactivate()
+        await uow.commit()
 
     async def check_connection(
-        self, session: AsyncSession, provider_id: uuid.UUID
+        self, uow: UnitOfWork, provider_id: uuid.UUID
     ) -> ProviderTestResponse:
-        row = await self._get_row(session, provider_id, include_inactive=True)
-        api_key = None
-        if row.api_key_encrypted:
-            try:
-                api_key = decrypt_secret(row.api_key_encrypted)
-            except (CryptoNotConfigured, ValueError) as exc:
-                return ProviderTestResponse(ok=False, detail=str(exc))
-        ok, detail = await test_provider(
-            LlmConfig(
-                kind=row.kind,
-                base_url=row.base_url,
-                model=row.model,
-                api_key=api_key,
-                provider_id=str(row.id),
-                provider_name=row.name,
-            )
-        )
+        row = await self._get_row(uow, provider_id, include_inactive=True)
+        try:
+            api_key = self._decrypt(row)
+        except CryptoNotConfigured as exc:
+            return ProviderTestResponse(ok=False, detail=str(exc))
+        ok, detail = await self._llm.ping(row.llm_config(api_key))
         return ProviderTestResponse(ok=ok, detail=detail)
 
+    def _response(self, row: LlmProvider) -> ProviderResponse:
+        return provider_response(row, api_key_masked=self._masked_key(row))
+
+    def _masked_key(self, row: LlmProvider) -> str | None:
+        if not row.has_api_key:
+            return None
+        try:
+            api_key = self._decrypt(row)
+        except CryptoNotConfigured:
+            return "****"
+        return mask_secret(api_key) if api_key is not None else None
+
+    def _decrypt(self, row: LlmProvider) -> str | None:
+        return self._cipher.decrypt(row.api_key_encrypted) if row.api_key_encrypted else None
+
+    def _encrypt(self, api_key: str) -> str:
+        try:
+            return self._cipher.encrypt(api_key)
+        except CryptoNotConfigured as exc:
+            raise BadRequestError(str(exc)) from exc
+
+    @staticmethod
     async def _get_row(
-        self, session: AsyncSession, provider_id: uuid.UUID, *, include_inactive: bool = False
+        uow: UnitOfWork, provider_id: uuid.UUID, *, include_inactive: bool = False
     ) -> LlmProvider:
-        row = await session.get(LlmProvider, provider_id)
+        row = await uow.providers.get(provider_id)
         if row is None or (not include_inactive and not row.is_active):
             raise NotFoundError("provider not found")
         return row

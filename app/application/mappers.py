@@ -1,11 +1,31 @@
 """Entity → DTO mappers (application boundary)."""
 
-from app.application.dto.generations import GenerationResponse, GenerationSummary
+import uuid
+from collections.abc import Iterable
+
+from app.application.dto.generations import (
+    CurrentReadmeResponse,
+    GenerationResponse,
+    GenerationSummary,
+)
 from app.application.dto.providers import ProviderResponse, ProviderSummary
+from app.application.dto.push_events import PushEventResponse, PushEventTargetResponse
+from app.application.dto.settings import SettingsResponse
 from app.application.dto.templates import TemplateResponse, TemplateSummary
-from app.domain.errors import CryptoNotConfigured
-from app.domain.models import LlmProvider, ReadmeGeneration, ReadmeTemplate
-from app.infrastructure.security.crypto import decrypt_secret, mask_secret
+from app.domain.constants import (
+    DEFAULT_BRANCH,
+    DEFAULT_COMMIT_MARKER,
+    DEFAULT_COOLDOWN_SECONDS,
+    DEFAULT_OUTPUT_PATH,
+)
+from app.domain.models import (
+    LlmProvider,
+    PushEvent,
+    PushEventTarget,
+    ReadmeGeneration,
+    ReadmeSettings,
+    ReadmeTemplate,
+)
 
 
 def template_response(row: ReadmeTemplate) -> TemplateResponse:
@@ -34,15 +54,6 @@ def template_summary(row: ReadmeTemplate | None) -> TemplateSummary | None:
     )
 
 
-def provider_mask(row: LlmProvider) -> str | None:
-    if not row.api_key_encrypted:
-        return None
-    try:
-        return mask_secret(decrypt_secret(row.api_key_encrypted))
-    except (CryptoNotConfigured, ValueError):
-        return "****"
-
-
 def provider_summary(row: LlmProvider | None) -> ProviderSummary | None:
     if row is None:
         return None
@@ -56,14 +67,14 @@ def provider_summary(row: LlmProvider | None) -> ProviderSummary | None:
     )
 
 
-def provider_response(row: LlmProvider) -> ProviderResponse:
+def provider_response(row: LlmProvider, *, api_key_masked: str | None) -> ProviderResponse:
     return ProviderResponse(
         id=row.id,
         name=row.name,
         kind=row.kind,
         base_url=row.base_url,
         model=row.model,
-        api_key_masked=provider_mask(row),
+        api_key_masked=api_key_masked,
         is_default=row.is_default,
         is_active=row.is_active,
         has_api_key=bool(row.api_key_encrypted),
@@ -122,4 +133,89 @@ def generation_response(row: ReadmeGeneration) -> GenerationResponse:
         created_at=row.created_at,
         started_at=row.execution.started_at,
         finished_at=row.execution.finished_at,
+    )
+
+
+def current_readme_response(service_id: uuid.UUID, row: ReadmeGeneration) -> CurrentReadmeResponse:
+    return CurrentReadmeResponse(
+        service_id=service_id,
+        generation_id=row.id,
+        version=row.version,
+        content=row.document.content or "" if row.document is not None else "",
+        commit_status=row.commit.status,
+        commit_sha=row.commit.sha,
+        commit_url=row.commit.url,
+        updated_at=row.execution.finished_at or row.created_at,
+    )
+
+
+def settings_response(
+    row: ReadmeSettings,
+    *,
+    template: ReadmeTemplate | None,
+    provider: LlmProvider | None,
+    last_generation: ReadmeGeneration | None,
+) -> SettingsResponse:
+    return SettingsResponse(
+        service_id=row.service_id,
+        configured=row.has_repository_target,
+        enabled=row.enabled,
+        integration_id=row.integration_id,
+        repo_full_name=row.repo_full_name,
+        branch=row.branch,
+        output_path=row.output_path,
+        review_required=row.review_required,
+        auto_commit=row.auto_commit,
+        commit_mode=row.commit_mode,
+        commit_marker=row.commit_marker,
+        skip_ci=row.skip_ci,
+        trigger_mode=row.trigger_mode,
+        cooldown_seconds=row.cooldown_seconds,
+        template=template_summary(template),
+        provider=provider_summary(provider),
+        last_generation=generation_summary(last_generation) if last_generation else None,
+        last_generated_at=row.last_generated_at,
+    )
+
+
+def empty_settings_response(service_id: uuid.UUID) -> SettingsResponse:
+    return SettingsResponse(
+        service_id=service_id,
+        configured=False,
+        enabled=False,
+        branch=DEFAULT_BRANCH,
+        output_path=DEFAULT_OUTPUT_PATH,
+        review_required=True,
+        auto_commit=True,
+        commit_mode="direct",
+        commit_marker=DEFAULT_COMMIT_MARKER,
+        skip_ci=True,
+        trigger_mode="every_push",
+        cooldown_seconds=DEFAULT_COOLDOWN_SECONDS,
+    )
+
+
+def push_event_response(event: PushEvent, targets: Iterable[PushEventTarget]) -> PushEventResponse:
+    return PushEventResponse(
+        id=event.id,
+        delivery_id=event.delivery_id,
+        integration_id=event.integration_id,
+        repo_full_name=event.repo_full_name,
+        ref=event.ref,
+        branch=event.branch,
+        before_sha=event.before_sha,
+        after_sha=event.after_sha,
+        pusher=event.pusher,
+        sender=event.sender,
+        created_at=event.created_at,
+        targets=[
+            PushEventTargetResponse(
+                service_id=target.service_id,
+                settings_id=target.settings_id,
+                status=target.status,
+                reason=target.reason,
+                generation_id=target.generation_id,
+            )
+            for target in targets
+        ],
     )
