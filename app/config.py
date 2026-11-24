@@ -24,9 +24,9 @@ class Settings(BaseSettings):
     scm_routing_key: str = "scm.push"
     scm_queue: str = "readme.scm.push"
 
-    catalog_service_url: str = "http://localhost:8084"
+    catalog_service_url: str = "http://localhost:8092"
     integration_service_url: str = "http://localhost:8083"
-    user_service_url: str = "http://localhost:8081"
+    user_service_url: str = "http://localhost:8092"
     upstream_timeout_s: int = 30
 
     llm_default_provider: str = "ollama"

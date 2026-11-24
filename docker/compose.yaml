@@ -31,10 +31,9 @@ services:
       POSTGRES_HOST: devgate-readme-postgres
       POSTGRES_PORT: '5432'
       RABBITMQ_HOST: rabbitmq
-      CATALOG_SERVICE_URL: http://devgate-catalog-service:8084
+      CATALOG_SERVICE_URL: http://devgate-core-service:8092
       INTEGRATION_SERVICE_URL: http://devgate-integration-service:8083
-      USER_SERVICE_URL: http://devgate-user-service:8081
-      LLM_OLLAMA_BASE_URL: http://devgate-ollama:11434
+      USER_SERVICE_URL: http://devgate-core-service:8092
     ports:
       - '8091:8091'
     networks:
@@ -70,10 +69,9 @@ services:
       POSTGRES_HOST: devgate-readme-postgres
       POSTGRES_PORT: '5432'
       RABBITMQ_HOST: rabbitmq
-      CATALOG_SERVICE_URL: http://devgate-catalog-service:8084
+      CATALOG_SERVICE_URL: http://devgate-core-service:8092
       INTEGRATION_SERVICE_URL: http://devgate-integration-service:8083
-      USER_SERVICE_URL: http://devgate-user-service:8081
-      LLM_OLLAMA_BASE_URL: http://devgate-ollama:11434
+      USER_SERVICE_URL: http://devgate-core-service:8092
     networks:
       - app_network
     command: celery -A app.workers.celery_app worker --loglevel=INFO --concurrency=1
@@ -93,9 +91,9 @@ services:
       POSTGRES_HOST: devgate-readme-postgres
       POSTGRES_PORT: '5432'
       RABBITMQ_HOST: rabbitmq
-      CATALOG_SERVICE_URL: http://devgate-catalog-service:8084
+      CATALOG_SERVICE_URL: http://devgate-core-service:8092
       INTEGRATION_SERVICE_URL: http://devgate-integration-service:8083
-      USER_SERVICE_URL: http://devgate-user-service:8081
+      USER_SERVICE_URL: http://devgate-core-service:8092
     networks:
       - app_network
     command: python -m app.listener
