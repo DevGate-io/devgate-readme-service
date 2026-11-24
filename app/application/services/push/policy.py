@@ -63,10 +63,12 @@ class PushTriggerPolicy:
             return "other_branch"
         if payload.deleted or not payload.after or set(payload.after) == {"0"}:
             return "branch_deleted"
-        if settings.last_commit_sha and settings.last_commit_sha == payload.after:
-            return "own_commit"
+        # Marker before ``last_commit_sha`` (plan §6.3): the webhook of our own commit can
+        # arrive before ``last_commit_sha`` is stored, and it must read as ``bot_commit``.
         if self._has_marker(settings, payload):
             return "bot_commit"
+        if settings.last_commit_sha and settings.last_commit_sha == payload.after:
+            return "own_commit"
         if self._pushed_by_bot(payload):
             return "bot_actor"
         if settings.trigger_mode == "manual":
