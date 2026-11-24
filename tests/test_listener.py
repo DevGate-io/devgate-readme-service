@@ -189,3 +189,103 @@ async def test_duplicate_delivery_republishes_unpublished_task(
     async with session_factory() as session:
         assert len((await session.scalars(select(PushEvent))).all()) == 1
         assert len((await session.scalars(select(ReadmeGeneration))).all()) == 1
+
+
+async def _finish_generation(session_factory, generation_id: uuid.UUID, status: str = "succeeded"):
+    async with session_factory() as session:
+        generation = await session.get(ReadmeGeneration, generation_id)
+        assert generation is not None
+        generation.execution.status = status
+        await session.commit()
+
+
+@pytest.fixture
+def published(monkeypatch) -> list[uuid.UUID]:
+    ids: list[uuid.UUID] = []
+
+    async def fake_dispatch(_self, generation_id: uuid.UUID, **_kwargs) -> None:
+        ids.append(generation_id)
+
+    monkeypatch.setattr(GenerationDispatcher, "dispatch", fake_dispatch)
+    return ids
+
+
+@pytest.mark.asyncio
+async def test_push_within_cooldown_is_skipped_without_moving_latest_seen_sha(
+    container, session_factory, published
+):
+    settings_id = await _settings(session_factory, cooldown_seconds=120)
+
+    await container.push_service.process(_payload(after="a" * 40, delivery_id="delivery-1"))
+    await _finish_generation(session_factory, published[0])
+    await container.push_service.process(_payload(after="b" * 40, delivery_id="delivery-2"))
+
+    assert len(published) == 1
+    async with session_factory() as session:
+        targets = (await session.scalars(select(PushEventTarget))).all()
+        assert sorted(t.status for t in targets) == ["queued", "skipped"]
+        skipped = next(t for t in targets if t.status == "skipped")
+        assert skipped.reason == "cooldown"
+        assert len((await session.scalars(select(ReadmeGeneration))).all()) == 1
+        settings = await session.get(ReadmeSettings, settings_id)
+        assert settings is not None
+        # a cooled-down push is not a follow-up candidate: only the first sha was observed
+        assert settings.latest_seen_sha == "a" * 40
+
+
+@pytest.mark.asyncio
+async def test_zero_cooldown_allows_back_to_back_generations(
+    container, session_factory, published
+):
+    await _settings(session_factory, cooldown_seconds=0)
+
+    await container.push_service.process(_payload(after="a" * 40, delivery_id="delivery-1"))
+    await _finish_generation(session_factory, published[0])
+    await container.push_service.process(_payload(after="b" * 40, delivery_id="delivery-2"))
+
+    assert len(published) == 2
+    assert published[0] != published[1]
+    async with session_factory() as session:
+        versions = sorted((await session.scalars(select(ReadmeGeneration.version))).all())
+        assert versions == [1, 2]
+
+
+@pytest.mark.asyncio
+async def test_cooldown_counts_generations_of_any_trigger(container, session_factory, published):
+    from app.application.services.generation import GenerationOrder
+
+    settings_id = await _settings(session_factory, cooldown_seconds=120)
+    async with container.uow_factory() as uow:
+        manual = await container.generation_factory.create(
+            uow, settings_id, GenerationOrder.manual("admin")
+        )
+        await uow.commit()
+        manual_id = manual.id
+    await _finish_generation(session_factory, manual_id)
+
+    await container.push_service.process(_payload())
+
+    assert published == []
+    async with session_factory() as session:
+        target = await session.scalar(select(PushEventTarget))
+        assert target is not None
+        assert (target.status, target.reason) == ("skipped", "cooldown")
+
+
+@pytest.mark.asyncio
+async def test_push_during_running_generation_is_coalesced(container, session_factory, published):
+    settings_id = await _settings(session_factory, cooldown_seconds=0)
+
+    await container.push_service.process(_payload(after="a" * 40, delivery_id="delivery-1"))
+    # generation 1 is still queued/running -> the second push must not start another one
+    await container.push_service.process(_payload(after="b" * 40, delivery_id="delivery-2"))
+
+    assert len(published) == 1
+    async with session_factory() as session:
+        targets = (await session.scalars(select(PushEventTarget))).all()
+        skipped = next(t for t in targets if t.status == "skipped")
+        assert skipped.reason == "generation_in_progress"
+        settings = await session.get(ReadmeSettings, settings_id)
+        assert settings is not None
+        # ...but it is remembered so the follow-up can pick it up
+        assert settings.latest_seen_sha == "b" * 40
