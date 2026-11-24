@@ -218,3 +218,119 @@ async def test_generation_parts_are_persisted_in_child_tables(session_factory):
         assert row.document.diff == "--- README.md\n+++ README.md\n"
         assert row.llm is not None
         assert row.llm.kind == "ollama"
+
+
+async def _commit_with_error(container, audit, error: UpstreamError):
+    fake = FakeIntegrationClient(
+        current={"content": "# Old\n", "sha": "base-sha"}, commit_error=error
+    )
+    service_id = uuid.uuid4()
+    settings = _settings(service_id)
+    generation = _generation(service_id, "# Payments API\n\nBody\n")
+
+    async with container.uow_factory() as uow:
+        uow.settings.add(settings)
+        uow.generations.add(generation)
+        await uow.flush()
+        result = await _commit_service(fake, audit).commit(
+            uow,
+            generation,
+            settings,
+            auth_header="Bearer test",
+            actor_id="00000000-0000-0000-0000-000000000000",
+            target_label="Payments API",
+        )
+        await uow.commit()
+    return result, generation
+
+
+# integration-service wraps GitHub errors as ProblemDetail(status, detail=<code>):
+#   409 content_conflict, 409 branch_protected, 404 file_not_found, 503 "GitHub rate limit".
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "detail", "reason"),
+    [
+        (409, "content_conflict", "content_conflict"),
+        (409, "branch_protected", "branch_protected"),
+        (403, "Forbidden", "branch_protected"),
+        (401, "Unauthorized", "integration_auth_failed"),
+        (404, "file_not_found", "repository_not_found"),
+        (503, "GitHub rate limit", "provider_rate_limited"),
+        (429, "Too Many Requests", "provider_rate_limited"),
+        (502, "GitHub отклонил коммит (HTTP 500)", "commit_failed"),
+        (0, "connection refused", "commit_failed"),
+    ],
+)
+async def test_commit_failure_reason_is_derived_from_upstream_error(
+    container, audit, status, detail, reason
+):
+    result, generation = await _commit_with_error(
+        container, audit, UpstreamError("integration-service", status, detail)
+    )
+
+    assert result.outcome == "failed"
+    assert result.reason == reason
+    assert generation.execution.status == "failed"
+    assert generation.commit.status == "failed"
+    assert [event.action for event in audit.events][-1] == "readme.generation.failed"
+    assert audit.events[-1].payload["reason"] == reason
+
+
+@pytest.mark.asyncio
+async def test_commit_creates_file_when_target_is_missing(container, audit):
+    fake = FakeIntegrationClient(
+        current=None, commit_response={"commitSha": "d" * 40, "commitUrl": "https://x/commit/d"}
+    )
+    service_id = uuid.uuid4()
+    settings = _settings(service_id)
+    generation = _generation(service_id, "# Payments API\n\nBody\n")
+    generation.document.base_content_sha = None  # file did not exist when context was collected
+
+    async with container.uow_factory() as uow:
+        uow.settings.add(settings)
+        uow.generations.add(generation)
+        await uow.flush()
+        result = await _commit_service(fake, audit).commit(
+            uow,
+            generation,
+            settings,
+            auth_header="Bearer test",
+            actor_id="00000000-0000-0000-0000-000000000000",
+            target_label="Payments API",
+        )
+        await uow.commit()
+
+    assert result.outcome == "committed"
+    assert fake.get_calls[0][1]["allow_not_found"] is True
+    assert fake.commit_calls[0][1]["expected_content_sha"] is None
+    assert generation.commit.sha == "d" * 40
+
+
+@pytest.mark.asyncio
+async def test_unreadable_target_file_fails_without_committing(container, audit):
+    class BrokenRead(FakeIntegrationClient):
+        async def get_file(self, *args, **kwargs):
+            raise UpstreamError("integration-service", 502, "bad gateway")
+
+    fake = BrokenRead(current=None)
+    service_id = uuid.uuid4()
+    settings = _settings(service_id)
+    generation = _generation(service_id, "# Payments API\n\nBody\n")
+
+    async with container.uow_factory() as uow:
+        uow.settings.add(settings)
+        uow.generations.add(generation)
+        await uow.flush()
+        result = await _commit_service(fake, audit).commit(
+            uow,
+            generation,
+            settings,
+            auth_header="Bearer test",
+            actor_id="00000000-0000-0000-0000-000000000000",
+            target_label="Payments API",
+        )
+        await uow.commit()
+
+    assert result.outcome == "failed"
+    assert result.reason == "upstream_unavailable"
+    assert fake.commit_calls == []

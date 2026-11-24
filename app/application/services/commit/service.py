@@ -119,14 +119,18 @@ class CommitService:
     @staticmethod
     def _failure_reason(exc: UpstreamError) -> str:
         detail = (exc.detail or "").lower()
+        # integration-service answers with ProblemDetail(detail=<code>) and reuses 409 for
+        # both a stale blob and a protected branch, so the detail code outranks the status.
+        if "branch_protected" in detail:
+            return "branch_protected"
         if exc.status_code == 409 or "content_conflict" in detail:
             return "content_conflict"
-        if "branch_protected" in detail or exc.status_code == 403:
+        if exc.status_code == 403:
             return "branch_protected"
         if exc.status_code == 401:
             return "integration_auth_failed"
         if exc.status_code == 404:
             return "repository_not_found"
-        if exc.status_code == 429:
+        if exc.status_code == 429 or "rate limit" in detail:
             return "provider_rate_limited"
         return "commit_failed"
