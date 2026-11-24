@@ -14,6 +14,7 @@ from app.application.ports.locks import DistributedLock, LockManager
 from app.application.ports.persistence import (
     GenerationRepository,
     LlmCacheRepository,
+    MetricsRepository,
     ProviderRepository,
     PushEventRepository,
     SettingsRepository,
@@ -33,6 +34,7 @@ __all__ = [
     "LlmCacheRepository",
     "LlmClient",
     "LockManager",
+    "MetricsRepository",
     "ProviderRepository",
     "PushEventRepository",
     "RepositoryFileReader",

@@ -5,6 +5,9 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     environment: str = "development"
+    log_level: str = "INFO"
+    # json: one object per line (Loki/promtail); text: human readable for local runs
+    log_format: str = "json"
 
     postgres_username: str = "postgres"
     postgres_password: str = "postgres"

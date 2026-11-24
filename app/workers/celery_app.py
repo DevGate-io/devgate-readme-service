@@ -1,6 +1,10 @@
+from typing import Any
+
 from celery import Celery
+from celery.signals import setup_logging
 
 from app.config import get_settings
+from app.infrastructure.observability import configure_logging
 
 cfg = get_settings()
 
@@ -22,3 +26,9 @@ celery_app.conf.update(
     task_time_limit=cfg.readme_task_time_limit_s,
     task_soft_time_limit=cfg.readme_task_soft_time_limit_s,
 )
+
+
+@setup_logging.connect  # type: ignore[untyped-decorator]
+def _configure_worker_logging(**_: Any) -> None:
+    """Connecting to this signal stops Celery from installing its own log handlers."""
+    configure_logging(cfg.log_level, cfg.log_format)

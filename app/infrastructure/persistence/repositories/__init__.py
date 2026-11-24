@@ -8,6 +8,7 @@ from app.infrastructure.persistence.repositories.generations import (
     SqlAlchemyGenerationRepository,
 )
 from app.infrastructure.persistence.repositories.llm_cache import SqlAlchemyLlmCacheRepository
+from app.infrastructure.persistence.repositories.metrics import SqlAlchemyMetricsRepository
 from app.infrastructure.persistence.repositories.push_events import (
     SqlAlchemyPushEventRepository,
 )
@@ -16,6 +17,7 @@ from app.infrastructure.persistence.repositories.settings import SqlAlchemySetti
 __all__ = [
     "SqlAlchemyGenerationRepository",
     "SqlAlchemyLlmCacheRepository",
+    "SqlAlchemyMetricsRepository",
     "SqlAlchemyProviderRepository",
     "SqlAlchemyPushEventRepository",
     "SqlAlchemySettingsRepository",

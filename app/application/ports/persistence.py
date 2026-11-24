@@ -11,6 +11,13 @@ from contextlib import AbstractAsyncContextManager
 from datetime import datetime
 from typing import Protocol
 
+from app.application.metrics import (
+    CommitFailureCount,
+    DurationHistogram,
+    GenerationCount,
+    LlmRequestCount,
+    PushResultCount,
+)
 from app.domain.models import (
     LlmProvider,
     PushEvent,
@@ -150,6 +157,24 @@ class LlmCacheRepository(Protocol):
     async def put(self, prompt_hash: str, config: LlmConfig, response: str) -> None: ...
 
 
+class MetricsRepository(Protocol):
+    """Read-only aggregates over the whole history (see ``application.metrics``)."""
+
+    async def generation_counts(self) -> list[GenerationCount]: ...
+
+    async def generation_durations(self, buckets: Sequence[float]) -> list[DurationHistogram]: ...
+
+    async def llm_requests(self) -> list[LlmRequestCount]: ...
+
+    async def commit_failures(self) -> list[CommitFailureCount]: ...
+
+    async def push_results(self) -> list[PushResultCount]: ...
+
+    async def queue_depth(self) -> tuple[int, int]:
+        """``(queued, running)`` generations."""
+        ...
+
+
 class UnitOfWork(Protocol):
     @property
     def generations(self) -> GenerationRepository: ...
@@ -168,6 +193,9 @@ class UnitOfWork(Protocol):
 
     @property
     def llm_cache(self) -> LlmCacheRepository: ...
+
+    @property
+    def metrics(self) -> MetricsRepository: ...
 
     async def flush(self) -> None: ...
 

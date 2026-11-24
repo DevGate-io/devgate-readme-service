@@ -3,6 +3,7 @@
 import logging
 import uuid
 
+from app.application.observability import log_context
 from app.application.ports import LockManager, UnitOfWorkFactory
 from app.application.services.audit_trail import AuditTrail
 from app.application.services.generation.outcomes import GenerationOutcomes
@@ -34,13 +35,15 @@ class GenerationRunner:
         self._audit = audit
 
     async def run(self, generation_id: uuid.UUID, auth_header: str | None = None) -> None:
-        try:
-            await self._run_locked(generation_id, auth_header)
-        except GenerationLocked:
-            raise
-        except Exception as exc:
-            logger.exception("Unhandled generation failure for %s", generation_id)
-            await self._record_internal_failure(generation_id, exc)
+        with log_context(generation_id=generation_id):
+            try:
+                await self._run_locked(generation_id, auth_header)
+            except GenerationLocked:
+                logger.info("generation lock is busy, the task will be retried")
+                raise
+            except Exception as exc:
+                logger.exception("Unhandled generation failure")
+                await self._record_internal_failure(generation_id, exc)
 
     async def mark_failed(self, generation_id: uuid.UUID, reason: str, error: str) -> None:
         """Fail an orphaned queued/running generation (e.g. lock retries exhausted)."""

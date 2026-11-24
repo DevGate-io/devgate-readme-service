@@ -48,6 +48,7 @@ from app.application.services.generation import (
     ReadmePromptBuilder,
     TemplateResolver,
 )
+from app.application.services.metrics import MetricsService
 from app.application.services.provider_service import ProviderService
 from app.application.services.push import (
     BotIdentity,
@@ -192,6 +193,7 @@ class Container:
         )
         self.manual_generations = ManualGenerationService(self.generation_factory, self.dispatcher)
         self.generation_queries = GenerationQueryService()
+        self.metrics_service = MetricsService()
 
         # ---- push intake -------------------------------------------------------------
         self.push_service = PushService(

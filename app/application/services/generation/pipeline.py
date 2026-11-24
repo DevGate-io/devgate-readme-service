@@ -4,9 +4,11 @@ Supersede is checked twice: before the expensive context collection and again
 after the LLM call (in ``DraftFinalizer``).
 """
 
+import logging
 import uuid
 from typing import Any
 
+from app.application.observability import log_context, log_stage
 from app.application.ports import ServiceCredentials, UnitOfWork
 from app.application.services.context import ContextRequest, ContextService, RepositoryRef
 from app.application.services.generation.aborts import GenerationAborted, StepFailed, StepSkipped
@@ -22,6 +24,8 @@ from app.application.services.generation.resolvers import (
 )
 from app.domain.errors import ContextError, GenerationError
 from app.domain.models import ReadmeGeneration, ReadmeSettings
+
+logger = logging.getLogger(__name__)
 
 
 class GenerationPipeline:
@@ -55,6 +59,29 @@ class GenerationPipeline:
         generation.start()
         await uow.commit()
 
+        with log_context(
+            service_id=generation.service_id,
+            branch=generation.branch,
+            trigger=generation.execution.trigger,
+            version=generation.version,
+        ):
+            logger.info("generation started")
+            await self._execute_started(uow, generation, auth_header)
+            execution = generation.execution
+            logger.info(
+                "generation finished",
+                extra={
+                    "status": execution.status,
+                    "reason": execution.skip_reason,
+                    "review_status": generation.review.status,
+                    "commit_status": generation.commit.status,
+                    "duration_ms": execution.duration_ms,
+                },
+            )
+
+    async def _execute_started(
+        self, uow: UnitOfWork, generation: ReadmeGeneration, auth_header: str | None
+    ) -> None:
         settings = await uow.settings.get_by_service(generation.service_id)
         if settings is None:
             await self._outcomes.fail(
@@ -82,30 +109,32 @@ class GenerationPipeline:
         template, provider = await self._resolve(uow, generation, settings)
         auth = auth_header or self._credentials.auth_header()
         try:
-            context = await self._context.collect(
-                ContextRequest(
-                    service_id=generation.service_id,
-                    repository=RepositoryRef(
-                        integration_id=settings.integration_id or uuid.UUID(int=0),
-                        repo_full_name=settings.repo_full_name or "",
-                        branch=generation.branch,
-                    ),
-                    output_path=settings.output_path,
-                    auth_header=auth,
-                    push_commits=await self._push_commits(uow, generation, settings),
+            with log_stage(logger, "context"):
+                context = await self._context.collect(
+                    ContextRequest(
+                        service_id=generation.service_id,
+                        repository=RepositoryRef(
+                            integration_id=settings.integration_id or uuid.UUID(int=0),
+                            repo_full_name=settings.repo_full_name or "",
+                            branch=generation.branch,
+                        ),
+                        output_path=settings.output_path,
+                        auth_header=auth,
+                        push_commits=await self._push_commits(uow, generation, settings),
+                    )
                 )
-            )
         except ContextError as exc:
             raise StepFailed("context_failed", str(exc)) from exc
 
-        draft = await self._composer.compose(
-            uow,
-            generation=generation,
-            settings=settings,
-            template=template,
-            provider=provider,
-            context=context,
-        )
+        with log_stage(logger, "compose"):
+            draft = await self._composer.compose(
+                uow,
+                generation=generation,
+                settings=settings,
+                template=template,
+                provider=provider,
+                context=context,
+            )
         generation.attach_document(
             content=draft.content,
             output_path=settings.output_path,
@@ -115,14 +144,15 @@ class GenerationPipeline:
         )
         generation.sources = draft.sources
 
-        await self._finalizer.finalize(
-            uow,
-            generation,
-            settings,
-            initial_fingerprint=initial_fingerprint,
-            auth_header=auth,
-            target_label=context.display_name or str(generation.service_id),
-        )
+        with log_stage(logger, "finalize"):
+            await self._finalizer.finalize(
+                uow,
+                generation,
+                settings,
+                initial_fingerprint=initial_fingerprint,
+                auth_header=auth,
+                target_label=context.display_name or str(generation.service_id),
+            )
 
     async def _resolve(
         self, uow: UnitOfWork, generation: ReadmeGeneration, settings: ReadmeSettings

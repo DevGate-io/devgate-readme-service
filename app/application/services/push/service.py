@@ -5,6 +5,7 @@ import uuid
 from collections.abc import Sequence
 
 from app.application.dto.scm import ScmPushMessage
+from app.application.observability import log_context
 from app.application.ports import UnitOfWork, UnitOfWorkFactory
 from app.application.services.generation.dispatcher import GenerationDispatcher
 from app.application.services.push.planner import PushTargetPlanner
@@ -35,6 +36,14 @@ class PushService:
         self._dispatcher = dispatcher
 
     async def process(self, payload: ScmPushMessage) -> None:
+        with log_context(
+            delivery_id=payload.delivery_id,
+            repo=payload.repository.full_name,
+            branch=payload.branch,
+        ):
+            await self._process(payload)
+
+    async def _process(self, payload: ScmPushMessage) -> None:
         async with self._uow_factory() as uow:
             try:
                 event = await self._find_event(uow, payload)
@@ -47,14 +56,26 @@ class PushService:
                 await uow.flush()
 
                 queued: list[PendingDispatch] = []
-                for settings in await self._matching_settings(uow, payload):
-                    target, generation_id = await self._planner.plan(uow, settings, event, payload)
-                    if generation_id is not None:
-                        queued.append((target.id, generation_id))
+                with log_context(push_event_id=event.id):
+                    for settings in await self._matching_settings(uow, payload):
+                        target, generation_id = await self._planner.plan(
+                            uow, settings, event, payload
+                        )
+                        logger.info(
+                            "push evaluated",
+                            extra={
+                                "service_id": str(settings.service_id),
+                                "status": target.status,
+                                "reason": target.reason,
+                                "generation_id": str(generation_id) if generation_id else None,
+                            },
+                        )
+                        if generation_id is not None:
+                            queued.append((target.id, generation_id))
                 await uow.commit()
             except PersistenceConflictError:
                 await uow.rollback()
-                logger.info("Duplicate push delivery %s", payload.delivery_id)
+                logger.info("Duplicate push delivery")
                 await self._redispatch_after_duplicate(payload)
                 return
             except Exception:

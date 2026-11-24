@@ -3,6 +3,7 @@
 from app.presentation.api.routers import (
     generations,
     health,
+    metrics,
     providers,
     push_events,
     reviews,
@@ -13,6 +14,7 @@ from app.presentation.api.routers import (
 __all__ = [
     "generations",
     "health",
+    "metrics",
     "providers",
     "push_events",
     "reviews",

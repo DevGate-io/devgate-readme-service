@@ -12,6 +12,7 @@ from app.application.services.generation import (
     GenerationQueryService,
     ManualGenerationService,
 )
+from app.application.services.metrics import MetricsService
 from app.application.services.provider_service import ProviderService
 from app.application.services.push import PushEventQueryService
 from app.application.services.review_service import ReviewService
@@ -98,6 +99,10 @@ def _manual_generations(container: ContainerDep) -> ManualGenerationService:
     return container.manual_generations
 
 
+def _metrics_service(container: ContainerDep) -> MetricsService:
+    return container.metrics_service
+
+
 SettingsServiceDep = Annotated[SettingsService, Depends(_settings_service)]
 TemplateServiceDep = Annotated[TemplateService, Depends(_template_service)]
 ProviderServiceDep = Annotated[ProviderService, Depends(_provider_service)]
@@ -105,6 +110,7 @@ PushEventQueriesDep = Annotated[PushEventQueryService, Depends(_push_event_queri
 ReviewServiceDep = Annotated[ReviewService, Depends(_review_service)]
 GenerationQueriesDep = Annotated[GenerationQueryService, Depends(_generation_queries)]
 ManualGenerationsDep = Annotated[ManualGenerationService, Depends(_manual_generations)]
+MetricsServiceDep = Annotated[MetricsService, Depends(_metrics_service)]
 
 
 def current_actor(user: AuthenticatedUser) -> str:

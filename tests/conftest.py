@@ -1,4 +1,8 @@
+import asyncio
 import base64
+import io
+import json
+import logging
 import os
 
 os.environ.setdefault("ENVIRONMENT", "test")
@@ -18,6 +22,7 @@ from app.config import get_settings
 from app.container import Adapters, Container
 from app.domain.models import Base
 from app.domain.value_objects import LlmConfig
+from app.infrastructure.observability import JsonFormatter
 from app.infrastructure.persistence import Database
 from app.infrastructure.security.jwt import AuthenticatedUser
 from app.main import app
@@ -89,6 +94,37 @@ def llm() -> StaticLlm:
 
 
 @pytest.fixture
+def mock_http(monkeypatch):
+    """Route every ``httpx.AsyncClient`` created by adapters/clients to ``handler``.
+
+    Adapters and upstream clients build their own client per request, so the transport
+    is injected by wrapping the class. Not for tests that use ``api_client``.
+    """
+    real_client = httpx.AsyncClient
+
+    def install(handler) -> None:
+        def factory(*args, **kwargs):
+            kwargs["transport"] = httpx.MockTransport(handler)
+            return real_client(*args, **kwargs)
+
+        monkeypatch.setattr(httpx, "AsyncClient", factory)
+
+    return install
+
+
+@pytest.fixture
+def sleeps(monkeypatch) -> list[float]:
+    """Records ``asyncio.sleep`` delays instead of waiting (retry back-off)."""
+    delays: list[float] = []
+
+    async def fake_sleep(delay: float, *_args, **_kwargs) -> None:
+        delays.append(delay)
+
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    return delays
+
+
+@pytest.fixture
 def make_container(engine, audit, task_queue, llm):
     """Container on the SQLite engine with broker/LLM adapters replaced by fakes."""
 
@@ -123,3 +159,35 @@ async def api_client(container):
         yield client
 
     app.dependency_overrides.clear()
+
+
+@pytest_asyncio.fixture
+async def anonymous_client(container):
+    """API client with the real auth chain: no ``require_auth`` override."""
+    app.dependency_overrides[provide_container] = lambda: container
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        yield client
+
+    app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def json_logs():
+    """Collect everything logged during a test as parsed JSON lines (``JsonFormatter``)."""
+    stream = io.StringIO()
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(JsonFormatter())
+    root = logging.getLogger()
+    previous_level = root.level
+    root.addHandler(handler)
+    root.setLevel(logging.INFO)
+
+    def lines() -> list[dict]:
+        return [json.loads(line) for line in stream.getvalue().splitlines() if line.strip()]
+
+    yield lines
+
+    root.removeHandler(handler)
+    root.setLevel(previous_level)

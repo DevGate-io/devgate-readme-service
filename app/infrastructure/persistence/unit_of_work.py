@@ -10,6 +10,7 @@ from app.domain.errors import PersistenceConflictError
 from app.infrastructure.persistence.repositories import (
     SqlAlchemyGenerationRepository,
     SqlAlchemyLlmCacheRepository,
+    SqlAlchemyMetricsRepository,
     SqlAlchemyProviderRepository,
     SqlAlchemyPushEventRepository,
     SqlAlchemySettingsRepository,
@@ -28,6 +29,7 @@ class SqlAlchemyUnitOfWork:
         self.templates = SqlAlchemyTemplateRepository(session)
         self.providers = SqlAlchemyProviderRepository(session)
         self.llm_cache = SqlAlchemyLlmCacheRepository(session)
+        self.metrics = SqlAlchemyMetricsRepository(session)
 
     async def flush(self) -> None:
         try:
