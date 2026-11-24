@@ -84,6 +84,7 @@ OpenAPI — `/readme/openapi.json`, Redoc — `/readme/redoc`.
 |---|---|---|---|
 | GET | `/readme/health` | публичный | liveness |
 | GET | `/readme/ready` | публичный | PostgreSQL + RabbitMQ |
+| GET | `/readme/metrics` | без JWT, закрыт на gateway | Prometheus: генерации, длительность, LLM, ошибки commit, push, очередь |
 | GET | `/readme/services/{serviceId}/settings` | authenticated | настройки; без строки — `configured=false` + дефолты |
 | PUT | `/readme/services/{serviceId}/settings` | ADMIN | upsert настроек |
 | GET | `/readme/services/{serviceId}/readme` | authenticated | последний **закоммиченный** README |
@@ -157,6 +158,7 @@ Listener и Celery worker не имеют пользовательской се�
 | `RABBITMQ_HOST/PORT/USERNAME/PASSWORD` | `localhost` / `5672` / `guest` | брокер |
 | `SCM_EXCHANGE` / `SCM_ROUTING_KEY` / `SCM_QUEUE` | `scm.events` / `scm.push` / `readme.scm.push` | контракт push-событий |
 | `CATALOG_SERVICE_URL` / `INTEGRATION_SERVICE_URL` / `USER_SERVICE_URL` | локальные порты 8084/8083/8081 | upstream |
+| `LOG_LEVEL` / `LOG_FORMAT` | `INFO` / `json` | `json` — строка на запись с `generation_id`, `service_id`, `stage`, `duration_ms`; `text` — для локального запуска |
 | `README_CREDENTIALS_KEY` | — | base64 32 байта для AES-256-GCM ключей провайдеров |
 | `LLM_DEFAULT_PROVIDER` | `ollama` (в k8s — `openai`) | `ollama` или `openai`; провайдеры обычно задаются в админке `/admin/readme` |
 | `LLM_OLLAMA_BASE_URL` / `LLM_OLLAMA_MODEL` | `http://localhost:11434` / qwen2.5-coder | локальная LLM |

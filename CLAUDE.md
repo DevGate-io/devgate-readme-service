@@ -68,13 +68,15 @@ make up         # docker compose: postgres/app/worker/listener
 | Application | `app/application/services/commit/` | `CommitService` (optimistic commit), `CommitGate` (approve → commit, все проверки) |
 | Application | `app/application/services/context/` | `ContextService` (оркестратор) + `CatalogContextLoader`, `RepositoryContextLoader`, `ContextFileSelector`, `ContextFileFetcher`, `RepositoryAnalyzer`; стратегии `DependencyParser` (по экосистеме) и `CommandDetector` (по build-инструменту) |
 | Application | `app/application/services/push/` | `PushService`, `PushTargetPlanner`, `PushTriggerPolicy` (+`BotIdentity`, `RelevantChangesFilter`), `PushEventQueryService` |
+| Application | `app/application/observability.py`, `metrics.py`, `services/metrics.py` | `log_context(**поля)`/`log_stage` на contextvars (stdlib, без infrastructure); read-модель метрик и `MetricsService` поверх `uow.metrics` |
 | Application | `app/application/services/*.py` | `ReviewService`, `SettingsService`, `TemplateService`, `ProviderService`, `AuditTrail` (форма payload всех `readme.*`) |
 | Infrastructure | `app/infrastructure/persistence/` | `Database` (engine + sessionmaker, ping), `SqlAlchemyUnitOfWork`/`Factory` (IntegrityError → `PersistenceConflictError`), `repositories/` (весь SQL), `AdvisoryLockManager` |
 | Infrastructure | `app/infrastructure/clients/` | `CatalogClient`, `IntegrationClient`, `UserClient` (httpx, retry, маппинг ошибок; base URL/timeout — в конструктор) |
 | Infrastructure | `app/infrastructure/llm/` | `HttpLlmAdapter` (retry, template method) → `OllamaAdapter`, `OpenAiCompatibleAdapter`; `LlmGateway` выбирает адаптер по `kind` |
 | Infrastructure | `app/infrastructure/messaging/` | `RabbitAuditPublisher` (best-effort), `ScmPushConsumer` (reconnect), `CeleryTaskQueue`, `BrokerProbe` |
+| Infrastructure | `app/infrastructure/observability/` | `JsonFormatter` (одна JSON-строка на запись + контекст + редакция секретов), `configure_logging` (идемпотентно; вызывается в API, worker через сигнал `setup_logging`, listener) |
 | Infrastructure | `app/infrastructure/security/` | `AccessTokenDecoder`, `JwtSecret`, `ServiceTokenIssuer`, `AesGcmSecretCipher` |
-| Presentation | `app/presentation/api/` | `router.py` (префикс `/readme`), `routers/*` (settings/templates/providers/generations/reviews/push_events/health), `dependencies` (`provide_container`, `UnitOfWorkDep`, RBAC, UUID, `*Dep` сервисов), `errors` (DomainError → `{"code","message"}`) |
+| Presentation | `app/presentation/api/` | `router.py` (префикс `/readme`), `routers/*` (settings/templates/providers/generations/reviews/push_events/health/metrics), `prometheus.py` (рендер text-формата), `dependencies` (`provide_container`, `UnitOfWorkDep`, RBAC, UUID, `*Dep` сервисов), `errors` (DomainError → `{"code","message"}`) |
 | Composition root | `app/container.py` | `Adapters` (все реализации портов, `Adapters.from_settings`) + `Container` (сборка use cases); `get_container()` — один экземпляр на процесс. Единственное место, где создаются зависимости и читается `Settings` |
 | Bootstrap | `app/main.py` (`create_app`), `app/listener.py`, `app/config.py` | FastAPI app, тонкий entrypoint `python -m app.listener`, pydantic-settings |
 | Workers | `app/workers/` | Celery app + `readme.generate` → `GenerationRunner` (retry на lock, max 10 × 60 s) |
@@ -174,6 +176,23 @@ make up         # docker compose: postgres/app/worker/listener
   таблицу имён env без значений. Встроенный шаблон — фолбэк, если пользовательский не
   отрендерился.
 
+### Наблюдаемость
+
+- Логи — JSON (`LOG_FORMAT=json`): `timestamp/level/service/logger/message` + поля из
+  `log_context` (`generation_id`, `service_id`, `branch`, `trigger`, `version`,
+  `delivery_id`, `push_event_id`) + `extra=` (`stage`, `status`, `duration_ms`, `reason`).
+  Стадии прогона (`context`, `compose`, `finalize`) пишет `log_stage`. Итог — строка
+  `generation finished`. **Не клади в `log_context`/`extra` секреты, промпт, содержимое
+  README и файлов репозитория**; `JsonFormatter` дополнительно маскирует Bearer/токены/`api_key=`,
+  но это последний рубеж, а не разрешение.
+- `/readme/metrics` считает метрики **из БД** на каждый scrape (`SqlAlchemyMetricsRepository`):
+  генерации идут в worker, push — в listener, а эндпоинт отдаёт API-процесс, поэтому
+  счётчики в памяти до него не доберутся. Следствие: «counters» — это число строк по
+  состояниям и они упадут, если когда-нибудь появится retention/очистка истории (Phase 2).
+  `prometheus-client` не используется. Эндпоинт без JWT, на gateway закрыт (`return 404`),
+  Prometheus ходит напрямую на `devgate-readme-service:8091` (job `readme-service`).
+- Дашборд Grafana — `k8s/monitoring/grafana-dashboard-readme.yaml`.
+
 ### API и ошибки
 
 - Все ответы — camelCase (`alias_generator=to_camel`); вход принимает и snake_case.
@@ -239,6 +258,15 @@ make up         # docker compose: postgres/app/worker/listener
     denied by default). Celery-очереди pidbox/reply и событий (gossip) по умолчанию именно такие —
     worker уходит в `RestartFreqExceeded` на `Queue.declare`. Поэтому в `celery_app.py`
     `control_queue_exclusive=True` и `event_queue_exclusive=True`; не убирать.
+20. **Причина отказа commit берётся из `detail`, а не только из статуса.** integration-service
+    отвечает `409` и на устаревший blob (`content_conflict`), и на protected branch
+    (`branch_protected`), а лимит GitHub — `503 "GitHub rate limit"`. `CommitService._failure_reason`
+    сначала смотрит на код в `detail`; не возвращай проверку «409 → content_conflict» первой.
+21. **Порядок правил push-триггера = плану §6.3**: маркер (`bot_commit`) раньше `last_commit_sha`
+    (`own_commit`) — вебхук собственного коммита может прийти до того, как sha сохранён.
+22. **Контракт `scm.push` закреплён golden-файлом** `tests/fixtures/scm_push_message.json`
+    (копия `devgate-integration-service/src/test/resources/contracts/scm-push-message.json`).
+    Меняешь поле — меняй оба файла и DTO `ScmPushMessage`.
 
 ## 6. Тесты и проверки
 
@@ -249,23 +277,38 @@ make up         # docker compose: postgres/app/worker/listener
 .venv/bin/python -m pytest -q
 ```
 
-Сейчас 72 теста: API (settings/templates/providers/push-events), manual generation,
+Сейчас 258 тестов: API (settings/templates/providers/push-events), manual generation,
 validation failure + repair, follow-up после push во время генерации, аудит-payload,
 review (edit/reject/approve, RBAC, supersede), listener (dedupe/skip/disabled/branch/bot
-marker), commit (no_changes/success/conflict/review gate), service-token claims;
-поведение агрегатов (`test_domain.py`), правила push-триггера (`test_push_policy.py`),
-сбор контекста и расширяемость стратегий (`test_context.py`), `LlmGateway`.
+marker/cooldown), commit (no_changes/success/create/conflict/review gate + причины отказа),
+service-token claims; поведение агрегатов (`test_domain.py`), правила push-триггера
+(`test_push_policy.py`), сбор контекста и расширяемость стратегий (`test_context.py`),
+`LlmGateway`. Добавлено по плану §13: `test_crypto.py` (AES-GCM: чужой ключ, подмена),
+`test_auth.py` (JWT 401/403 через настоящую цепочку), `test_llm_adapters.py` (оба адаптера
+через `httpx.MockTransport`: retry, таймауты, Retry-After), `test_llm_writer.py` (кэш
+hit/miss, repair), `test_clients.py` (upstream-клиенты), `test_consumer.py` (ack/nack/reject),
+`test_audit_publisher.py`, `test_health.py` (`/ready`), `test_observability.py` и
+`test_metrics.py`, `test_scm_contract.py` (golden-файл контракта с integration-service) и
+**`test_e2e_flow.py`** — сквозные сценарии push → draft → edit → approve → commit → webhook
+собственного коммита поверх настоящего `Container`, с фейковым GitHub, который проверяет
+`expectedContentSha`.
+Фикстуры `conftest.py`: `mock_http` (подмена `httpx.AsyncClient` на `MockTransport`),
+`sleeps` (без реального ожидания retry), `anonymous_client` (без override `require_auth`),
+`json_logs` (все логи теста как JSON).
 `tests/conftest.py` поднимает SQLite in-memory, `Base.metadata.create_all`, собирает
-тестовый `Container` (запись аудита/очереди, статичный LLM) и подменяет `require_auth` на ADMIN.
+тестовый `Container` (запись аудита/очереди, статичный LLM) и подменяет `require_auth` на ADMIN
+(`api_client`).
 `tests/test_routers.py` — чтение README, list/detail/diff, retry, validate, фильтры
 push-events, RBAC, 400 на битый UUID.
 PostgreSQL-миграция проверяется отдельно через `alembic upgrade head` (см. README).
 
 ## 7. Что осталось (Phase 2 / backlog)
 
+- **Реальный E2E** на окружении с RabbitMQ, GitHub PAT и LLM — по чеклисту плана §13.3
+  (сквозные сценарии без внешнего мира покрыты `tests/test_e2e_flow.py`).
 - PR-режим (`commit_mode=pull_request`) и GitLab commit (сейчас 501).
 - architecture/API/runbook kinds, отдельные шаблоны и обязательные секции.
 - Team-scoped ревью (MANAGER/DEVOPS только для своей команды) — сейчас роли ревьюят любой
   сервис.
-- E2E-прогон реального webhook → listener → Celery → LLM → review → approve → commit.
+- Retention/cleanup истории, bulk-генерация по каталогу, роль `SERVICE`/mTLS вместо ADMIN в service-token.
 - Крона/beat не нужна: триггеры — push и ручной запуск.
