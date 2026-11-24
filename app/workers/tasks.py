@@ -14,15 +14,15 @@ def generate_readme_task(self: Any, generation_id: str) -> None:
     from app.container import get_container
     from app.domain.errors import GenerationLocked
 
-    service = get_container().generation_service
+    runner = get_container().generation_runner
     parsed_id = uuid.UUID(generation_id)
     try:
-        asyncio.run(service.run(parsed_id))
+        asyncio.run(runner.run(parsed_id))
     except GenerationLocked as exc:
         # Another worker owns the service/branch lock; retry instead of failing.
         if self.request.retries >= self.max_retries:
             asyncio.run(
-                service.mark_failed(
+                runner.mark_failed(
                     parsed_id,
                     "generation_locked",
                     "generation could not acquire the service/branch lock",

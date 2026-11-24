@@ -6,8 +6,8 @@ from app.application.dto.settings import SettingsResponse, SettingsUpsert
 from app.presentation.api.dependencies import (
     AdminDep,
     AuthDep,
-    SessionDep,
     SettingsServiceDep,
+    UnitOfWorkDep,
     current_actor,
     parse_uuid,
 )
@@ -19,10 +19,10 @@ router = APIRouter()
 async def get_settings_endpoint(
     settings_service: SettingsServiceDep,
     service_id: str,
-    session: SessionDep,
+    uow: UnitOfWorkDep,
     _user: AuthDep,
 ) -> SettingsResponse:
-    return await settings_service.get_settings(session, parse_uuid(service_id, "serviceId"))
+    return await settings_service.get_settings(uow, parse_uuid(service_id, "serviceId"))
 
 
 @router.put("/services/{service_id}/settings", response_model=SettingsResponse)
@@ -30,11 +30,11 @@ async def upsert_settings_endpoint(
     settings_service: SettingsServiceDep,
     service_id: str,
     body: SettingsUpsert,
-    session: SessionDep,
+    uow: UnitOfWorkDep,
     user: AdminDep,
 ) -> SettingsResponse:
     return await settings_service.upsert_settings(
-        session,
+        uow,
         parse_uuid(service_id, "serviceId"),
         body,
         actor=current_actor(user),

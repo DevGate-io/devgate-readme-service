@@ -14,8 +14,8 @@ from app.domain.errors import ForbiddenError
 from app.presentation.api.dependencies import (
     AdminDep,
     AuthDep,
-    SessionDep,
     TemplateServiceDep,
+    UnitOfWorkDep,
     current_actor,
     parse_uuid,
 )
@@ -26,20 +26,20 @@ router = APIRouter()
 @router.get("/templates", response_model=list[TemplateResponse])
 async def list_templates_endpoint(
     template_service: TemplateServiceDep,
-    session: SessionDep,
+    uow: UnitOfWorkDep,
     user: AuthDep,
     include_inactive: bool = Query(default=False),
 ) -> list[TemplateResponse]:
     if include_inactive and user.role != "ADMIN":
         raise ForbiddenError("admin role required")
-    return await template_service.list_templates(session, include_inactive=include_inactive)
+    return await template_service.list_templates(uow, include_inactive=include_inactive)
 
 
 @router.get("/templates/{template_id}", response_model=TemplateResponse)
 async def get_template_endpoint(
-    template_service: TemplateServiceDep, template_id: str, session: SessionDep, _user: AuthDep
+    template_service: TemplateServiceDep, template_id: str, uow: UnitOfWorkDep, _user: AuthDep
 ) -> TemplateResponse:
-    return await template_service.get_template(session, parse_uuid(template_id, "templateId"))
+    return await template_service.get_template(uow, parse_uuid(template_id, "templateId"))
 
 
 @router.post(
@@ -48,9 +48,9 @@ async def get_template_endpoint(
     status_code=status.HTTP_201_CREATED,
 )
 async def create_template_endpoint(
-    template_service: TemplateServiceDep, body: TemplateCreate, session: SessionDep, user: AdminDep
+    template_service: TemplateServiceDep, body: TemplateCreate, uow: UnitOfWorkDep, user: AdminDep
 ) -> TemplateResponse:
-    return await template_service.create_template(session, body, actor=current_actor(user))
+    return await template_service.create_template(uow, body, actor=current_actor(user))
 
 
 @router.put("/templates/{template_id}", response_model=TemplateResponse)
@@ -59,11 +59,11 @@ async def update_template_endpoint(
     template_service: TemplateServiceDep,
     template_id: str,
     body: TemplateUpdate,
-    session: SessionDep,
+    uow: UnitOfWorkDep,
     user: AdminDep,
 ) -> TemplateResponse:
     return await template_service.update_template(
-        session,
+        uow,
         parse_uuid(template_id, "templateId"),
         body,
         actor=current_actor(user),
@@ -72,10 +72,10 @@ async def update_template_endpoint(
 
 @router.delete("/templates/{template_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_template_endpoint(
-    template_service: TemplateServiceDep, template_id: str, session: SessionDep, user: AdminDep
+    template_service: TemplateServiceDep, template_id: str, uow: UnitOfWorkDep, user: AdminDep
 ) -> Response:
     await template_service.delete_template(
-        session, parse_uuid(template_id, "templateId"), actor=current_actor(user)
+        uow, parse_uuid(template_id, "templateId"), actor=current_actor(user)
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

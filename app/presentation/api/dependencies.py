@@ -1,34 +1,51 @@
-"""FastAPI dependencies: authentication, RBAC and request-scoped resources."""
+"""FastAPI dependencies: container, unit of work, authentication and RBAC."""
 
 import uuid
+from collections.abc import AsyncIterator
 from typing import Annotated
 
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.application.services.generation_service import GenerationService
+from app.application.ports import UnitOfWork
+from app.application.services.generation import (
+    GenerationQueryService,
+    ManualGenerationService,
+)
 from app.application.services.provider_service import ProviderService
-from app.application.services.push_service import PushService
+from app.application.services.push import PushEventQueryService
 from app.application.services.review_service import ReviewService
 from app.application.services.settings_service import SettingsService
 from app.application.services.template_service import TemplateService
-from app.container import get_container
+from app.container import Container, get_container
 from app.domain.constants import REVIEWER_ROLES
 from app.domain.errors import AuthenticationError, BadRequestError, ForbiddenError
-from app.infrastructure.persistence.database import get_session
-from app.infrastructure.security.jwt import AuthenticatedUser, decode_access_token
+from app.infrastructure.security import AuthenticatedUser
 
 _bearer = HTTPBearer(auto_error=False)
 
-SessionDep = Annotated[AsyncSession, Depends(get_session)]
+
+async def provide_container() -> Container:
+    """Override in tests: ``app.dependency_overrides[provide_container]``."""
+    return get_container()
 
 
-async def require_auth(request: Request) -> AuthenticatedUser:
+ContainerDep = Annotated[Container, Depends(provide_container)]
+
+
+async def get_uow(container: ContainerDep) -> AsyncIterator[UnitOfWork]:
+    async with container.uow_factory() as uow:
+        yield uow
+
+
+UnitOfWorkDep = Annotated[UnitOfWork, Depends(get_uow)]
+
+
+async def require_auth(request: Request, container: ContainerDep) -> AuthenticatedUser:
     credentials: HTTPAuthorizationCredentials | None = await _bearer(request)
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise AuthenticationError(401, "Missing Authorization header")
-    return decode_access_token(credentials.credentials)
+    return container.token_decoder.decode(credentials.credentials)
 
 
 async def require_admin(
@@ -53,36 +70,41 @@ ReviewerDep = Annotated[AuthenticatedUser, Depends(require_reviewer)]
 
 
 # Services come from the process-wide container; routers receive them as parameters.
-def get_settings_service() -> SettingsService:
-    return get_container().settings_service
+def _settings_service(container: ContainerDep) -> SettingsService:
+    return container.settings_service
 
 
-def get_template_service() -> TemplateService:
-    return get_container().template_service
+def _template_service(container: ContainerDep) -> TemplateService:
+    return container.template_service
 
 
-def get_provider_service() -> ProviderService:
-    return get_container().provider_service
+def _provider_service(container: ContainerDep) -> ProviderService:
+    return container.provider_service
 
 
-def get_push_service() -> PushService:
-    return get_container().push_service
+def _push_event_queries(container: ContainerDep) -> PushEventQueryService:
+    return container.push_event_queries
 
 
-def get_review_service() -> ReviewService:
-    return get_container().review_service
+def _review_service(container: ContainerDep) -> ReviewService:
+    return container.review_service
 
 
-def get_generation_service() -> GenerationService:
-    return get_container().generation_service
+def _generation_queries(container: ContainerDep) -> GenerationQueryService:
+    return container.generation_queries
 
 
-SettingsServiceDep = Annotated[SettingsService, Depends(get_settings_service)]
-TemplateServiceDep = Annotated[TemplateService, Depends(get_template_service)]
-ProviderServiceDep = Annotated[ProviderService, Depends(get_provider_service)]
-PushServiceDep = Annotated[PushService, Depends(get_push_service)]
-ReviewServiceDep = Annotated[ReviewService, Depends(get_review_service)]
-GenerationServiceDep = Annotated[GenerationService, Depends(get_generation_service)]
+def _manual_generations(container: ContainerDep) -> ManualGenerationService:
+    return container.manual_generations
+
+
+SettingsServiceDep = Annotated[SettingsService, Depends(_settings_service)]
+TemplateServiceDep = Annotated[TemplateService, Depends(_template_service)]
+ProviderServiceDep = Annotated[ProviderService, Depends(_provider_service)]
+PushEventQueriesDep = Annotated[PushEventQueryService, Depends(_push_event_queries)]
+ReviewServiceDep = Annotated[ReviewService, Depends(_review_service)]
+GenerationQueriesDep = Annotated[GenerationQueryService, Depends(_generation_queries)]
+ManualGenerationsDep = Annotated[ManualGenerationService, Depends(_manual_generations)]
 
 
 def current_actor(user: AuthenticatedUser) -> str:

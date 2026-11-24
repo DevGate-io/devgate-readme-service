@@ -5,15 +5,20 @@ import uuid
 from fastapi import APIRouter, Query
 
 from app.application.dto.push_events import PushEventResponse
-from app.presentation.api.dependencies import AdminDep, PushServiceDep, SessionDep, parse_uuid
+from app.presentation.api.dependencies import (
+    AdminDep,
+    PushEventQueriesDep,
+    UnitOfWorkDep,
+    parse_uuid,
+)
 
 router = APIRouter()
 
 
 @router.get("/push-events", response_model=list[PushEventResponse])
 async def list_push_events_endpoint(
-    push_service: PushServiceDep,
-    session: SessionDep,
+    queries: PushEventQueriesDep,
+    uow: UnitOfWorkDep,
     _user: AdminDep,
     repo: str | None = Query(default=None, max_length=255),
     service_id: str | None = Query(default=None, alias="serviceId"),
@@ -24,8 +29,8 @@ async def list_push_events_endpoint(
     parsed_service_id: uuid.UUID | None = (
         parse_uuid(service_id, "serviceId") if service_id else None
     )
-    return await push_service.list_events(
-        session,
+    return await queries.list_events(
+        uow,
         repo=repo,
         service_id=parsed_service_id,
         target_status=target_status,

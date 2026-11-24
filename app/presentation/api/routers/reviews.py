@@ -10,7 +10,7 @@ from app.application.dto.generations import (
 from app.presentation.api.dependencies import (
     ReviewerDep,
     ReviewServiceDep,
-    SessionDep,
+    UnitOfWorkDep,
     current_actor,
     parse_uuid,
 )
@@ -23,17 +23,14 @@ router = APIRouter()
     response_model=GenerationResponse,
 )
 async def update_generation_content_endpoint(
-    review_service: ReviewServiceDep,
+    reviews: ReviewServiceDep,
     generation_id: str,
     body: ReviewContentUpdate,
-    session: SessionDep,
+    uow: UnitOfWorkDep,
     user: ReviewerDep,
 ) -> GenerationResponse:
-    generation = await review_service.get_generation(
-        session, parse_uuid(generation_id, "generationId")
-    )
-    return await review_service.update_content(
-        session, generation, body, actor=current_actor(user)
+    return await reviews.update_content(
+        uow, parse_uuid(generation_id, "generationId"), body, actor=current_actor(user)
     )
 
 
@@ -42,18 +39,15 @@ async def update_generation_content_endpoint(
     response_model=GenerationResponse,
 )
 async def approve_generation_endpoint(
-    review_service: ReviewServiceDep,
+    reviews: ReviewServiceDep,
     generation_id: str,
     body: ReviewDecision,
-    session: SessionDep,
+    uow: UnitOfWorkDep,
     user: ReviewerDep,
 ) -> GenerationResponse:
-    generation = await review_service.get_generation(
-        session, parse_uuid(generation_id, "generationId")
-    )
-    return await review_service.approve_generation(
-        session,
-        generation,
+    return await reviews.approve(
+        uow,
+        parse_uuid(generation_id, "generationId"),
         actor=current_actor(user),
         comment=body.comment,
     )
@@ -64,18 +58,15 @@ async def approve_generation_endpoint(
     response_model=GenerationResponse,
 )
 async def reject_generation_endpoint(
-    review_service: ReviewServiceDep,
+    reviews: ReviewServiceDep,
     generation_id: str,
     body: ReviewDecision,
-    session: SessionDep,
+    uow: UnitOfWorkDep,
     user: ReviewerDep,
 ) -> GenerationResponse:
-    generation = await review_service.get_generation(
-        session, parse_uuid(generation_id, "generationId")
-    )
-    return await review_service.reject_generation(
-        session,
-        generation,
+    return await reviews.reject(
+        uow,
+        parse_uuid(generation_id, "generationId"),
         actor=current_actor(user),
         comment=body.comment,
     )
@@ -87,19 +78,16 @@ async def reject_generation_endpoint(
     deprecated=True,
 )
 async def commit_generation_endpoint(
-    review_service: ReviewServiceDep,
+    reviews: ReviewServiceDep,
     generation_id: str,
-    session: SessionDep,
+    uow: UnitOfWorkDep,
     user: ReviewerDep,
     body: ReviewDecision | None = None,
 ) -> GenerationResponse:
     """Backward-compatible alias for approve; review is still enforced."""
-    generation = await review_service.get_generation(
-        session, parse_uuid(generation_id, "generationId")
-    )
-    return await review_service.approve_generation(
-        session,
-        generation,
+    return await reviews.approve(
+        uow,
+        parse_uuid(generation_id, "generationId"),
         actor=current_actor(user),
         comment=body.comment if body is not None else None,
     )
