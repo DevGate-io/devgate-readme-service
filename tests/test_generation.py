@@ -3,11 +3,18 @@ import uuid
 import pytest
 from sqlalchemy import select
 
-import app.application.services.generation_service as generation_module
-from app.application.services.commit_service import CommitService
-from app.application.services.context_service import CollectedContext, ContextService
-from app.container import Container
-from app.domain.models import GenerationDocument, ReadmeGeneration, ReadmeSettings
+from app.application.services.commit import CommitService
+from app.application.services.context import CollectedContext, ContextService
+from app.application.services.generation import GenerationOrder
+from app.domain.models import (
+    GenerationDocument,
+    PushEvent,
+    PushEventTarget,
+    ReadmeGeneration,
+    ReadmeSettings,
+)
+
+MANUAL = GenerationOrder.manual("admin")
 
 
 def _facts() -> dict:
@@ -44,8 +51,10 @@ def _readme() -> str:
 
 
 @pytest.mark.asyncio
-async def test_manual_generation_without_commit(engine, session_factory, monkeypatch):
-    async def fake_collect(_self, **_kwargs):
+async def test_manual_generation_without_commit(
+    container, session_factory, monkeypatch, llm, audit
+):
+    async def fake_collect(_self, _request):
         return CollectedContext(
             facts=_facts(),
             files=[{"path": "pyproject.toml", "content": "[project]\nname='x'\n"}],
@@ -55,20 +64,12 @@ async def test_manual_generation_without_commit(engine, session_factory, monkeyp
             sources={"files": [], "commits": [], "existingReadme": False, "notes": []},
         )
 
-    async def fake_chat(_config, _system, _user):
-        return _readme()
+    llm.response = _readme()
 
-    async def noop(*_args, **_kwargs):
-        return None
-
-    monkeypatch.setattr(generation_module, "engine", engine)
-    monkeypatch.setattr(generation_module, "SessionLocal", session_factory)
     monkeypatch.setattr(ContextService, "collect", fake_collect)
-    monkeypatch.setattr(generation_module, "chat", fake_chat)
-    monkeypatch.setattr(generation_module, "publish_audit", noop)
 
     service_id = uuid.uuid4()
-    async with session_factory() as session:
+    async with container.uow_factory() as uow:
         settings = ReadmeSettings(
             service_id=service_id,
             integration_id=uuid.uuid4(),
@@ -81,21 +82,13 @@ async def test_manual_generation_without_commit(engine, session_factory, monkeyp
             created_by="admin",
             updated_by="admin",
         )
-        session.add(settings)
-        await session.flush()
-        generation = await Container().generation_service.create_generation(
-            session,
-            settings.id,
-            trigger="manual",
-            source_sha=None,
-            trigger_ref="admin",
-            created_by="admin",
-            commit_requested=False,
-        )
-        await session.commit()
+        uow.settings.add(settings)
+        await uow.flush()
+        generation = await container.generation_factory.create(uow, settings.id, MANUAL)
+        await uow.commit()
         generation_id = generation.id
 
-    await Container().generation_service.run(generation_id)
+    await container.generation_runner.run(generation_id)
 
     async with session_factory() as session:
         row = await session.get(ReadmeGeneration, generation_id)
@@ -116,10 +109,22 @@ async def test_manual_generation_without_commit(engine, session_factory, monkeyp
         assert settings_row is not None
         assert settings_row.last_generation_id == generation_id
 
+    assert [event.action for event in audit.events] == [
+        "readme.generated",
+        "readme.review.requested",
+    ]
+    generated = audit.events[0]
+    assert generated.target_type == "service"
+    assert generated.target_label == "Payments API"
+    assert generated.payload["committed"] is False
+    assert generated.payload["reviewStatus"] == "pending"
+
 
 @pytest.mark.asyncio
-async def test_running_generation_is_superseded_by_newer(engine, session_factory, monkeypatch):
-    async def fake_collect(_self, **_kwargs):
+async def test_running_generation_is_superseded_by_newer(
+    container, session_factory, monkeypatch, llm
+):
+    async def fake_collect(_self, _request):
         return CollectedContext(
             facts=_facts(),
             files=[],
@@ -129,19 +134,11 @@ async def test_running_generation_is_superseded_by_newer(engine, session_factory
             sources={},
         )
 
-    async def fake_chat(_config, _system, _user):
-        return _readme()
+    llm.response = _readme()
 
-    async def noop(*_args, **_kwargs):
-        return None
-
-    monkeypatch.setattr(generation_module, "engine", engine)
-    monkeypatch.setattr(generation_module, "SessionLocal", session_factory)
     monkeypatch.setattr(ContextService, "collect", fake_collect)
-    monkeypatch.setattr(generation_module, "chat", fake_chat)
-    monkeypatch.setattr(generation_module, "publish_audit", noop)
 
-    async with session_factory() as session:
+    async with container.uow_factory() as uow:
         settings = ReadmeSettings(
             service_id=uuid.uuid4(),
             integration_id=uuid.uuid4(),
@@ -154,31 +151,15 @@ async def test_running_generation_is_superseded_by_newer(engine, session_factory
             created_by="admin",
             updated_by="admin",
         )
-        session.add(settings)
-        await session.flush()
-        older = await Container().generation_service.create_generation(
-            session,
-            settings.id,
-            trigger="manual",
-            source_sha=None,
-            trigger_ref="admin",
-            created_by="admin",
-            commit_requested=False,
-        )
-        newer = await Container().generation_service.create_generation(
-            session,
-            settings.id,
-            trigger="manual",
-            source_sha=None,
-            trigger_ref="admin",
-            created_by="admin",
-            commit_requested=False,
-        )
-        await session.commit()
+        uow.settings.add(settings)
+        await uow.flush()
+        older = await container.generation_factory.create(uow, settings.id, MANUAL)
+        newer = await container.generation_factory.create(uow, settings.id, MANUAL)
+        await uow.commit()
         older_id = older.id
         newer_id = newer.id
 
-    await Container().generation_service.run(older_id)
+    await container.generation_runner.run(older_id)
 
     async with session_factory() as session:
         old_row = await session.get(ReadmeGeneration, older_id)
@@ -192,8 +173,8 @@ async def test_running_generation_is_superseded_by_newer(engine, session_factory
 
 
 @pytest.mark.asyncio
-async def test_generation_validation_failure(engine, session_factory, monkeypatch):
-    async def fake_collect(_self, **_kwargs):
+async def test_generation_validation_failure(container, session_factory, monkeypatch, llm, audit):
+    async def fake_collect(_self, _request):
         return CollectedContext(
             facts=_facts(),
             files=[],
@@ -203,19 +184,11 @@ async def test_generation_validation_failure(engine, session_factory, monkeypatc
             sources={},
         )
 
-    async def bad_chat(_config, _system, _user):
-        return "too short"
+    llm.response = "too short"
 
-    async def noop(*_args, **_kwargs):
-        return None
-
-    monkeypatch.setattr(generation_module, "engine", engine)
-    monkeypatch.setattr(generation_module, "SessionLocal", session_factory)
     monkeypatch.setattr(ContextService, "collect", fake_collect)
-    monkeypatch.setattr(generation_module, "chat", bad_chat)
-    monkeypatch.setattr(generation_module, "publish_audit", noop)
 
-    async with session_factory() as session:
+    async with container.uow_factory() as uow:
         settings = ReadmeSettings(
             service_id=uuid.uuid4(),
             integration_id=uuid.uuid4(),
@@ -228,21 +201,13 @@ async def test_generation_validation_failure(engine, session_factory, monkeypatc
             created_by="admin",
             updated_by="admin",
         )
-        session.add(settings)
-        await session.flush()
-        generation = await Container().generation_service.create_generation(
-            session,
-            settings.id,
-            trigger="manual",
-            source_sha=None,
-            trigger_ref="admin",
-            created_by="admin",
-            commit_requested=False,
-        )
-        await session.commit()
+        uow.settings.add(settings)
+        await uow.flush()
+        generation = await container.generation_factory.create(uow, settings.id, MANUAL)
+        await uow.commit()
         generation_id = generation.id
 
-    await Container().generation_service.run(generation_id)
+    await container.generation_runner.run(generation_id)
 
     async with session_factory() as session:
         row = await session.get(ReadmeGeneration, generation_id)
@@ -250,11 +215,17 @@ async def test_generation_validation_failure(engine, session_factory, monkeypatc
         assert row.execution.status == "failed"
         assert row.execution.skip_reason == "validation_failed"
 
+    failed = audit.events[-1]
+    assert failed.action == "readme.generation.failed"
+    assert failed.payload["stage"] == "validation_failed"
+    # The LLM was asked once and then once more to repair the invalid answer.
+    assert len(llm.calls) == 2
+
 
 @pytest.mark.asyncio
-async def test_new_generation_supersedes_pending_review(session_factory):
+async def test_new_generation_supersedes_pending_review(container, session_factory):
     service_id = uuid.uuid4()
-    async with session_factory() as session:
+    async with container.uow_factory() as uow:
         settings = ReadmeSettings(
             service_id=service_id,
             integration_id=uuid.uuid4(),
@@ -266,52 +237,28 @@ async def test_new_generation_supersedes_pending_review(session_factory):
             created_by="admin",
             updated_by="admin",
         )
-        session.add(settings)
-        await session.flush()
-        first = await Container().generation_service.create_generation(
-            session,
-            settings.id,
-            trigger="manual",
-            source_sha=None,
-            trigger_ref="admin",
-            created_by="admin",
-            commit_requested=False,
-        )
-        await session.refresh(first)
+        uow.settings.add(settings)
+        await uow.flush()
+        first = await container.generation_factory.create(uow, settings.id, MANUAL)
+        await uow.refresh(first)
         first.document = GenerationDocument(content="# Old\n")
         first.execution.status = "succeeded"
         first.review.status = "pending"
         first.commit.status = "none"
-        await session.flush()
+        await uow.flush()
 
-        approved = await Container().generation_service.create_generation(
-            session,
-            settings.id,
-            trigger="manual",
-            source_sha=None,
-            trigger_ref="admin",
-            created_by="admin",
-            commit_requested=False,
-        )
-        await session.refresh(approved)
+        approved = await container.generation_factory.create(uow, settings.id, MANUAL)
+        await uow.refresh(approved)
         approved.document = GenerationDocument(content="# Approved but failed\n")
         approved.execution.status = "failed"
         approved.review.status = "approved"
         approved.commit.status = "failed"
-        await session.commit()
+        await uow.commit()
         first_id = first.id
         approved_id = approved.id
 
-        second = await Container().generation_service.create_generation(
-            session,
-            settings.id,
-            trigger="manual",
-            source_sha=None,
-            trigger_ref="admin",
-            created_by="admin",
-            commit_requested=False,
-        )
-        await session.commit()
+        second = await container.generation_factory.create(uow, settings.id, MANUAL)
+        await uow.commit()
         second_id = second.id
 
     async with session_factory() as session:
@@ -328,8 +275,10 @@ async def test_new_generation_supersedes_pending_review(session_factory):
 
 
 @pytest.mark.asyncio
-async def test_legacy_auto_commit_still_works_without_review(engine, session_factory, monkeypatch):
-    async def fake_collect(_self, **_kwargs):
+async def test_legacy_auto_commit_still_works_without_review(
+    container, session_factory, monkeypatch, llm
+):
+    async def fake_collect(_self, _request):
         return CollectedContext(
             facts=_facts(),
             files=[],
@@ -339,27 +288,19 @@ async def test_legacy_auto_commit_still_works_without_review(engine, session_fac
             sources={},
         )
 
-    async def fake_chat(_config, _system, _user):
-        return _readme()
+    llm.response = _readme()
 
-    async def fake_commit(_self, session, generation, settings, **_kwargs):
+    async def fake_commit(_self, uow, generation, settings, **_kwargs):
         generation.execution.status = "succeeded"
         generation.commit.status = "committed"
         generation.commit.sha = "c" * 40
         generation.commit.url = "https://github.com/acme/payments-api/commit/ccc"
         return type("Result", (), {"outcome": "committed"})()
 
-    async def noop(*_args, **_kwargs):
-        return None
-
-    monkeypatch.setattr(generation_module, "engine", engine)
-    monkeypatch.setattr(generation_module, "SessionLocal", session_factory)
     monkeypatch.setattr(ContextService, "collect", fake_collect)
-    monkeypatch.setattr(generation_module, "chat", fake_chat)
     monkeypatch.setattr(CommitService, "commit", fake_commit)
-    monkeypatch.setattr(generation_module, "publish_audit", noop)
 
-    async with session_factory() as session:
+    async with container.uow_factory() as uow:
         settings = ReadmeSettings(
             service_id=uuid.uuid4(),
             integration_id=uuid.uuid4(),
@@ -373,21 +314,15 @@ async def test_legacy_auto_commit_still_works_without_review(engine, session_fac
             created_by="admin",
             updated_by="admin",
         )
-        session.add(settings)
-        await session.flush()
-        generation = await Container().generation_service.create_generation(
-            session,
-            settings.id,
-            trigger="manual",
-            source_sha=None,
-            trigger_ref="admin",
-            created_by="admin",
-            commit_requested=True,
+        uow.settings.add(settings)
+        await uow.flush()
+        generation = await container.generation_factory.create(
+            uow, settings.id, GenerationOrder.manual("admin", commit=True)
         )
-        await session.commit()
+        await uow.commit()
         generation_id = generation.id
 
-    await Container().generation_service.run(generation_id)
+    await container.generation_runner.run(generation_id)
 
     async with session_factory() as session:
         row = await session.get(ReadmeGeneration, generation_id)
@@ -396,3 +331,73 @@ async def test_legacy_auto_commit_still_works_without_review(engine, session_fac
         assert row.review.status == "none"
         assert row.commit.status == "committed"
         assert row.commit.sha == "c" * 40
+
+
+@pytest.mark.asyncio
+async def test_push_during_generation_schedules_follow_up(container, session_factory, task_queue):
+    """A push observed while a generation ran must not be lost (latest_seen_sha)."""
+    integration_id = uuid.uuid4()
+    first_sha, newer_sha = "a" * 40, "b" * 40
+    async with container.uow_factory() as uow:
+        settings = ReadmeSettings(
+            service_id=uuid.uuid4(),
+            integration_id=integration_id,
+            repo_full_name="acme/payments-api",
+            branch="main",
+            output_path="README.md",
+            enabled=True,
+            trigger_mode="every_push",
+            cooldown_seconds=0,
+            created_by="admin",
+            updated_by="admin",
+        )
+        uow.settings.add(settings)
+        for sha, delivery in ((first_sha, "delivery-a"), (newer_sha, "delivery-b")):
+            uow.push_events.add(
+                PushEvent(
+                    delivery_id=delivery,
+                    integration_id=integration_id,
+                    repo_full_name="acme/payments-api",
+                    ref="refs/heads/main",
+                    branch="main",
+                    after_sha=sha,
+                    commits=[],
+                )
+            )
+        await uow.flush()
+        running = await container.generation_factory.create(
+            uow,
+            settings.id,
+            GenerationOrder.push(
+                source_sha=first_sha, trigger_ref="delivery-a", commit_requested=False
+            ),
+        )
+        # The listener saw the newer push while the first generation was queued.
+        settings.observe_push(newer_sha)
+        await uow.commit()
+        running_id, settings_id = running.id, settings.id
+
+    await container.generation_runner.run(running_id)
+
+    async with session_factory() as session:
+        stale = await session.get(ReadmeGeneration, running_id)
+        assert stale is not None
+        assert stale.execution.status == "skipped"
+        assert stale.execution.skip_reason == "superseded"
+
+        followup = await session.scalar(
+            select(ReadmeGeneration).where(ReadmeGeneration.id != running_id)
+        )
+        assert followup is not None
+        assert followup.execution.source_sha == newer_sha
+        assert followup.execution.trigger_ref == "delivery-b"
+        assert followup.execution.status == "queued"
+        assert followup.execution.task_published_at is not None
+
+        target = await session.scalar(
+            select(PushEventTarget).where(PushEventTarget.generation_id == followup.id)
+        )
+        assert target is not None
+        assert (target.status, target.settings_id) == ("queued", settings_id)
+
+    assert task_queue.published == [followup.id]

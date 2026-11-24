@@ -2,13 +2,9 @@ import uuid
 
 import pytest
 
-import app.application.services.commit_service as commit_module
-from app.application.services.commit_service import CommitService
-from app.application.services.generation_service import (
-    GenerationError,
-)
-from app.container import Container
-from app.domain.errors import UpstreamError
+from app.application.services.audit_trail import AuditTrail
+from app.application.services.commit import CommitAuthor, CommitService
+from app.domain.errors import GenerationError, UpstreamError
 from app.domain.models import (
     GenerationCommit,
     GenerationDocument,
@@ -49,6 +45,12 @@ def _settings(service_id: uuid.UUID):
     )
 
 
+def _commit_service(client, audit) -> CommitService:
+    return CommitService(
+        client, AuditTrail(audit), CommitAuthor("DevGate", "devgate@devgate.local")
+    )
+
+
 class FakeIntegrationClient:
     def __init__(self, current, commit_response=None, commit_error=None):
         self.current = current
@@ -69,31 +71,27 @@ class FakeIntegrationClient:
 
 
 @pytest.mark.asyncio
-async def test_no_changes_does_not_commit(session_factory, monkeypatch):
+async def test_no_changes_does_not_commit(container, audit):
     content = "# Payments API\n\nBody\n"
     fake = FakeIntegrationClient(current={"content": content, "sha": "base-sha"})
-
-    async def noop(*_args, **_kwargs):
-        return None
-
-    monkeypatch.setattr(commit_module, "publish_audit", noop)
 
     service_id = uuid.uuid4()
     settings = _settings(service_id)
     generation = _generation(service_id, content)
 
-    async with session_factory() as session:
-        session.add_all([settings, generation])
-        await session.flush()
-        result = await CommitService(client=fake).commit(
-            session,
+    async with container.uow_factory() as uow:
+        uow.settings.add(settings)
+        uow.generations.add(generation)
+        await uow.flush()
+        result = await _commit_service(fake, audit).commit(
+            uow,
             generation,
             settings,
             auth_header="Bearer test",
             actor_id="00000000-0000-0000-0000-000000000000",
             target_label="Payments API",
         )
-        await session.commit()
+        await uow.commit()
 
     assert result.outcome == "no_changes"
     assert fake.commit_calls == []
@@ -103,7 +101,7 @@ async def test_no_changes_does_not_commit(session_factory, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_commit_uses_generation_branch_and_expected_sha(session_factory, monkeypatch):
+async def test_commit_uses_generation_branch_and_expected_sha(container, audit):
     content = "# Payments API\n\nBody\n"
     fake = FakeIntegrationClient(
         current={"content": "# Old\n", "sha": "base-sha"},
@@ -113,27 +111,23 @@ async def test_commit_uses_generation_branch_and_expected_sha(session_factory, m
         },
     )
 
-    async def noop(*_args, **_kwargs):
-        return None
-
-    monkeypatch.setattr(commit_module, "publish_audit", noop)
-
     service_id = uuid.uuid4()
     settings = _settings(service_id)
     generation = _generation(service_id, content, branch="release")
 
-    async with session_factory() as session:
-        session.add_all([settings, generation])
-        await session.flush()
-        result = await CommitService(client=fake).commit(
-            session,
+    async with container.uow_factory() as uow:
+        uow.settings.add(settings)
+        uow.generations.add(generation)
+        await uow.flush()
+        result = await _commit_service(fake, audit).commit(
+            uow,
             generation,
             settings,
             auth_header="Bearer test",
             actor_id="00000000-0000-0000-0000-000000000000",
             target_label="Payments API",
         )
-        await session.commit()
+        await uow.commit()
 
     assert result.outcome == "committed"
     assert fake.get_calls[0][0][3] == "release"
@@ -149,34 +143,30 @@ async def test_commit_uses_generation_branch_and_expected_sha(session_factory, m
 
 
 @pytest.mark.asyncio
-async def test_content_conflict_marks_commit_failed(session_factory, monkeypatch):
+async def test_content_conflict_marks_commit_failed(container, audit):
     content = "# Payments API\n\nBody\n"
     fake = FakeIntegrationClient(
         current={"content": "# Old\n", "sha": "base-sha"},
         commit_error=UpstreamError("integration-service", 409, "content_conflict"),
     )
 
-    async def noop(*_args, **_kwargs):
-        return None
-
-    monkeypatch.setattr(commit_module, "publish_audit", noop)
-
     service_id = uuid.uuid4()
     settings = _settings(service_id)
     generation = _generation(service_id, content)
 
-    async with session_factory() as session:
-        session.add_all([settings, generation])
-        await session.flush()
-        result = await CommitService(client=fake).commit(
-            session,
+    async with container.uow_factory() as uow:
+        uow.settings.add(settings)
+        uow.generations.add(generation)
+        await uow.flush()
+        result = await _commit_service(fake, audit).commit(
+            uow,
             generation,
             settings,
             auth_header="Bearer test",
             actor_id="00000000-0000-0000-0000-000000000000",
             target_label="Payments API",
         )
-        await session.commit()
+        await uow.commit()
 
     assert result.outcome == "failed"
     assert result.reason == "content_conflict"
@@ -186,7 +176,7 @@ async def test_content_conflict_marks_commit_failed(session_factory, monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_commit_existing_requires_approved_review(session_factory):
+async def test_commit_existing_requires_approved_review(container):
     service_id = uuid.uuid4()
     settings = _settings(service_id)
     settings.review_required = True
@@ -194,13 +184,12 @@ async def test_commit_existing_requires_approved_review(session_factory):
     generation.execution.status = "succeeded"
     generation.review.status = "pending"
 
-    async with session_factory() as session:
-        session.add_all([settings, generation])
-        await session.flush()
+    async with container.uow_factory() as uow:
+        uow.settings.add(settings)
+        uow.generations.add(generation)
+        await uow.flush()
         with pytest.raises(GenerationError) as exc:
-            await Container().generation_service.commit_existing_generation(
-                session, generation, actor_id="admin"
-            )
+            await container.commit_gate.commit(uow, generation, actor_id="admin")
         assert exc.value.code == "review_required"
 
 

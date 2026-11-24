@@ -1,12 +1,11 @@
 import pytest
 
-from app.domain.content import ValidationError, normalize_markdown, validate_markdown
-from app.domain.templates import (
-    DEFAULT_REQUIRED_SECTIONS,
-    builtin_template,
-    render_template,
-    validate_template,
-)
+from app.domain.content import MarkdownValidator, normalize_markdown
+from app.domain.errors import ValidationError
+from app.domain.templates import DEFAULT_REQUIRED_SECTIONS, ReadmeTemplateEngine
+
+engine = ReadmeTemplateEngine()
+validator = MarkdownValidator()
 
 
 def _facts() -> dict:
@@ -28,7 +27,7 @@ def _facts() -> dict:
 
 
 def test_builtin_template_renders_markers_and_facts() -> None:
-    rendered = render_template(builtin_template(), _facts())
+    rendered = engine.render(engine.builtin(), _facts())
     assert "# Payments API" in rendered.content
     assert "<!--AI:" in rendered.content
     assert "DATABASE_URL" in rendered.content
@@ -37,26 +36,26 @@ def test_builtin_template_renders_markers_and_facts() -> None:
 
 def test_custom_template_can_render_without_markers() -> None:
     template = "# {{ facts.name }}\n\n## О проекте\n\nОписание.\n"
-    validate_template(template)
-    rendered = render_template(template, _facts())
+    engine.validate(template)
+    rendered = engine.render(template, _facts())
     assert rendered.content.startswith("# Payments API")
     assert rendered.instructions == []
 
 
 def test_template_rejects_include() -> None:
     with pytest.raises(ValueError):
-        validate_template('{% include "secret.md" %}')
+        engine.validate('{% include "secret.md" %}')
 
 
 def test_validator_rejects_unresolved_markers() -> None:
     with pytest.raises(ValidationError):
-        validate_markdown("# Test\n\n<!--AI:1-->\n" + "x" * 300, [])
+        validator.validate_generated("# Test\n\n<!--AI:1-->\n" + "x" * 300, [])
 
 
 def test_validator_requires_sections() -> None:
     content = "# Test\n\n" + "x" * 300
     with pytest.raises(ValidationError):
-        validate_markdown(content, DEFAULT_REQUIRED_SECTIONS)
+        validator.validate_generated(content, DEFAULT_REQUIRED_SECTIONS)
 
 
 def test_validator_accepts_valid_readme() -> None:
@@ -66,6 +65,6 @@ def test_validator_accepts_valid_readme() -> None:
         + "\n\n## О проекте\n\nText\n\n## Возможности\n\nText\n\n"
         + "## Быстрый старт\n\nText\n\n## Конфигурация\n\nText\n"
     )
-    result = validate_markdown(content, DEFAULT_REQUIRED_SECTIONS)
+    result = validator.validate_generated(content, DEFAULT_REQUIRED_SECTIONS)
     assert result.endswith("\n")
     assert normalize_markdown(result) == result

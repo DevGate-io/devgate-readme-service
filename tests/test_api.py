@@ -3,6 +3,7 @@ import uuid
 import pytest
 from sqlalchemy import select
 
+from app.application.services.commit import CommitGate
 from app.domain.models import (
     GenerationCommit,
     GenerationDocument,
@@ -307,17 +308,14 @@ async def test_review_edit_reject_and_approve(api_client, session_factory, monke
     assert response.status_code == 200, response.text
     assert response.json()["reviewStatus"] == "pending"
 
-    async def fake_commit(_self, session, generation, *, actor_id):
+    async def fake_commit(_self, uow, generation, *, actor_id):
         generation.execution.status = "succeeded"
         generation.commit.status = "committed"
         generation.commit.sha = "c" * 40
         generation.commit.url = "https://github.com/acme/payments-api/commit/ccc"
-        await session.commit()
+        await uow.commit()
 
-    monkeypatch.setattr(
-        "app.application.services.generation_service.GenerationService.commit_existing_generation",
-        fake_commit,
-    )
+    monkeypatch.setattr(CommitGate, "commit", fake_commit)
 
     response = await api_client.post(
         f"/readme/generations/{generation_id}/approve",

@@ -3,15 +3,13 @@ import uuid
 import pytest
 from sqlalchemy import select
 
-import app.application.services.push_service as listener_module
 from app.application.dto.scm import (
     PushActor,
     PushCommit,
     PushRepository,
     ScmPushMessage,
 )
-from app.application.services.generation_service import GenerationService
-from app.container import Container
+from app.application.services.generation import GenerationDispatcher
 from app.domain.models import PushEvent, PushEventTarget, ReadmeGeneration, ReadmeSettings
 
 
@@ -72,19 +70,18 @@ async def _settings(session_factory, **overrides):
 
 
 @pytest.mark.asyncio
-async def test_push_creates_generation_and_dispatches(engine, session_factory, monkeypatch):
+async def test_push_creates_generation_and_dispatches(container, session_factory, monkeypatch):
     published: list[uuid.UUID] = []
 
-    async def fake_dispatch(_self, generation_id: uuid.UUID) -> None:
+    async def fake_dispatch(_self, generation_id: uuid.UUID, **_kwargs) -> None:
         published.append(generation_id)
 
-    monkeypatch.setattr(listener_module, "SessionLocal", session_factory)
-    monkeypatch.setattr(GenerationService, "dispatch", fake_dispatch)
+    monkeypatch.setattr(GenerationDispatcher, "dispatch", fake_dispatch)
 
     settings_id = await _settings(session_factory)
     payload = _payload()
 
-    await Container().push_service.process(payload)
+    await container.push_service.process(payload)
 
     assert len(published) == 1
     async with session_factory() as session:
@@ -105,17 +102,16 @@ async def test_push_creates_generation_and_dispatches(engine, session_factory, m
 
 
 @pytest.mark.asyncio
-async def test_bot_marker_skips_generation(engine, session_factory, monkeypatch):
+async def test_bot_marker_skips_generation(container, session_factory, monkeypatch):
     published: list[uuid.UUID] = []
 
-    async def fake_dispatch(_self, generation_id: uuid.UUID) -> None:
+    async def fake_dispatch(_self, generation_id: uuid.UUID, **_kwargs) -> None:
         published.append(generation_id)
 
-    monkeypatch.setattr(listener_module, "SessionLocal", session_factory)
-    monkeypatch.setattr(GenerationService, "dispatch", fake_dispatch)
+    monkeypatch.setattr(GenerationDispatcher, "dispatch", fake_dispatch)
 
     settings_id = await _settings(session_factory)
-    await Container().push_service.process(
+    await container.push_service.process(
         _payload(message="docs(readme): update README [devgate-readme] [gen:123]")
     )
 
@@ -132,17 +128,16 @@ async def test_bot_marker_skips_generation(engine, session_factory, monkeypatch)
 
 
 @pytest.mark.asyncio
-async def test_other_branch_is_skipped(engine, session_factory, monkeypatch):
+async def test_other_branch_is_skipped(container, session_factory, monkeypatch):
     published: list[uuid.UUID] = []
 
-    async def fake_dispatch(_self, generation_id: uuid.UUID) -> None:
+    async def fake_dispatch(_self, generation_id: uuid.UUID, **_kwargs) -> None:
         published.append(generation_id)
 
-    monkeypatch.setattr(listener_module, "SessionLocal", session_factory)
-    monkeypatch.setattr(GenerationService, "dispatch", fake_dispatch)
+    monkeypatch.setattr(GenerationDispatcher, "dispatch", fake_dispatch)
 
     await _settings(session_factory)
-    await Container().push_service.process(_payload(branch="release"))
+    await container.push_service.process(_payload(branch="release"))
 
     assert published == []
     async with session_factory() as session:
@@ -153,17 +148,16 @@ async def test_other_branch_is_skipped(engine, session_factory, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_disabled_settings_are_skipped(engine, session_factory, monkeypatch):
+async def test_disabled_settings_are_skipped(container, session_factory, monkeypatch):
     published: list[uuid.UUID] = []
 
-    async def fake_dispatch(_self, generation_id: uuid.UUID) -> None:
+    async def fake_dispatch(_self, generation_id: uuid.UUID, **_kwargs) -> None:
         published.append(generation_id)
 
-    monkeypatch.setattr(listener_module, "SessionLocal", session_factory)
-    monkeypatch.setattr(GenerationService, "dispatch", fake_dispatch)
+    monkeypatch.setattr(GenerationDispatcher, "dispatch", fake_dispatch)
 
     await _settings(session_factory, enabled=False)
-    await Container().push_service.process(_payload())
+    await container.push_service.process(_payload())
 
     assert published == []
     async with session_factory() as session:
@@ -175,21 +169,20 @@ async def test_disabled_settings_are_skipped(engine, session_factory, monkeypatc
 
 @pytest.mark.asyncio
 async def test_duplicate_delivery_republishes_unpublished_task(
-    engine, session_factory, monkeypatch
+    container, session_factory, monkeypatch
 ):
     published: list[uuid.UUID] = []
 
-    async def fake_dispatch(_self, generation_id: uuid.UUID) -> None:
+    async def fake_dispatch(_self, generation_id: uuid.UUID, **_kwargs) -> None:
         published.append(generation_id)
 
-    monkeypatch.setattr(listener_module, "SessionLocal", session_factory)
-    monkeypatch.setattr(GenerationService, "dispatch", fake_dispatch)
+    monkeypatch.setattr(GenerationDispatcher, "dispatch", fake_dispatch)
 
     await _settings(session_factory)
     payload = _payload()
 
-    await Container().push_service.process(payload)
-    await Container().push_service.process(payload)
+    await container.push_service.process(payload)
+    await container.push_service.process(payload)
 
     assert len(published) == 2
     assert published[0] == published[1]

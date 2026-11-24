@@ -4,7 +4,7 @@ import time
 import jwt
 
 from app.config import get_settings
-from app.infrastructure.security.service_token import generate_service_token
+from app.infrastructure.security import JwtSecret, ServiceTokenIssuer
 
 
 def _secret() -> bytes:
@@ -13,7 +13,12 @@ def _secret() -> bytes:
 
 
 def test_service_token_claims() -> None:
-    token = generate_service_token()
+    settings = get_settings()
+    issuer = ServiceTokenIssuer(
+        JwtSecret(settings.jwt_secret_base64, environment=settings.environment),
+        ttl_seconds=settings.readme_service_token_ttl_s,
+    )
+    token = issuer.issue()
     payload = jwt.decode(token, _secret(), algorithms=["HS256"])
     assert payload["sub"] == "readme-worker@devgate.local"
     assert payload["userId"] == "00000000-0000-0000-0000-000000000000"
