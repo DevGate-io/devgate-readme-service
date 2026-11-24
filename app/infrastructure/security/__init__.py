@@ -1,22 +1,13 @@
 """Authentication, service tokens and credential encryption."""
 
-from app.infrastructure.security.crypto import (
-    decrypt_secret,
-    encrypt_secret,
-    mask_secret,
-)
-from app.infrastructure.security.jwt import AuthenticatedUser, decode_access_token
-from app.infrastructure.security.service_token import (
-    generate_service_token,
-    service_auth_header,
-)
+from app.infrastructure.security.crypto import AesGcmSecretCipher
+from app.infrastructure.security.jwt import AccessTokenDecoder, AuthenticatedUser, JwtSecret
+from app.infrastructure.security.service_token import ServiceTokenIssuer
 
 __all__ = [
+    "AccessTokenDecoder",
+    "AesGcmSecretCipher",
     "AuthenticatedUser",
-    "decode_access_token",
-    "decrypt_secret",
-    "encrypt_secret",
-    "generate_service_token",
-    "mask_secret",
-    "service_auth_header",
+    "JwtSecret",
+    "ServiceTokenIssuer",
 ]

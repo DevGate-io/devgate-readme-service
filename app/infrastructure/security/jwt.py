@@ -1,11 +1,11 @@
-"""Access-token decoding for the shared DevGate JWT contract."""
+"""Shared DevGate JWT contract: HS256 secret and access-token decoding."""
 
 import base64
+import binascii
 from dataclasses import dataclass
 
 import jwt
 
-from app.config import get_settings
 from app.domain.errors import AuthenticationError
 
 
@@ -21,39 +21,45 @@ class AuthenticatedUser:
         return f"Bearer {self.token}" if self.token else ""
 
 
-def _secret() -> bytes:
-    settings = get_settings()
-    if not settings.jwt_secret_base64:
-        if settings.environment == "production":
-            raise RuntimeError("JWT_SECRET_BASE64 is required in production")
-        return b"dev"
-    try:
-        return base64.b64decode(settings.jwt_secret_base64)
-    except (ValueError, TypeError) as exc:
-        raise AuthenticationError(401, "JWT secret is misconfigured") from exc
+class JwtSecret:
+    """``JWT_SECRET_BASE64``; outside production an empty value falls back to ``b"dev"``."""
+
+    def __init__(self, secret_base64: str, *, environment: str) -> None:
+        self._secret_base64 = secret_base64
+        self._environment = environment
+
+    def key(self) -> bytes:
+        if not self._secret_base64:
+            if self._environment == "production":
+                raise RuntimeError("JWT_SECRET_BASE64 is required in production")
+            return b"dev"
+        return base64.b64decode(self._secret_base64)
 
 
-def decode_access_token(token: str) -> AuthenticatedUser:
-    try:
-        payload = jwt.decode(
-            token,
-            _secret(),
-            algorithms=["HS256"],
-            options={"verify_aud": False},
-        )
-    except jwt.ExpiredSignatureError as exc:
-        raise AuthenticationError(401, "Access token expired") from exc
-    except jwt.InvalidTokenError as exc:
-        raise AuthenticationError(401, "Invalid access token") from exc
+class AccessTokenDecoder:
+    ALGORITHMS = ("HS256",)
 
-    if payload.get("type") not in (None, "ACCESS"):
-        raise AuthenticationError(401, "Invalid token type")
+    def __init__(self, secret: JwtSecret) -> None:
+        self._secret = secret
 
-    sub = payload.get("sub")
-    user_id = payload.get("userId")
-    role = payload.get("role")
+    def decode(self, token: str) -> AuthenticatedUser:
+        try:
+            key = self._secret.key()
+        except (binascii.Error, ValueError, TypeError) as exc:
+            raise AuthenticationError(401, "JWT secret is misconfigured") from exc
+        try:
+            payload = jwt.decode(
+                token, key, algorithms=list(self.ALGORITHMS), options={"verify_aud": False}
+            )
+        except jwt.ExpiredSignatureError as exc:
+            raise AuthenticationError(401, "Access token expired") from exc
+        except jwt.InvalidTokenError as exc:
+            raise AuthenticationError(401, "Invalid access token") from exc
 
-    if not isinstance(sub, str) or not isinstance(user_id, str) or not isinstance(role, str):
-        raise AuthenticationError(401, "Access token is missing required claims")
+        if payload.get("type") not in (None, "ACCESS"):
+            raise AuthenticationError(401, "Invalid token type")
 
-    return AuthenticatedUser(sub=sub, user_id=user_id, role=role, token=token)
+        sub, user_id, role = payload.get("sub"), payload.get("userId"), payload.get("role")
+        if not isinstance(sub, str) or not isinstance(user_id, str) or not isinstance(role, str):
+            raise AuthenticationError(401, "Access token is missing required claims")
+        return AuthenticatedUser(sub=sub, user_id=user_id, role=role, token=token)

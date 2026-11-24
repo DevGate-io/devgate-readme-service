@@ -1,22 +1,27 @@
+"""HTTP gateways to other DevGate services (retry on GET, upstream error mapping)."""
+
 import asyncio
 import logging
 import uuid
-from typing import Any
+from typing import Any, ClassVar
 from urllib.parse import quote
 
 import httpx
 
-from app.config import get_settings
 from app.domain.errors import UpstreamError, UpstreamNotFoundError
 
 logger = logging.getLogger(__name__)
 
 
 class BaseHttpClient:
-    def __init__(self, base_url: str, name: str) -> None:
+    """GETs are retried once on network errors and 5xx; errors become ``UpstreamError``."""
+
+    service_name: ClassVar[str]
+
+    def __init__(self, base_url: str, *, timeout_s: float) -> None:
         self._base_url = base_url.rstrip("/")
-        self._name = name
-        self._timeout = get_settings().upstream_timeout_s
+        self._name = self.service_name
+        self._timeout = timeout_s
 
     async def _request(
         self,
@@ -86,8 +91,9 @@ def _error_detail(response: httpx.Response) -> str:
 
 
 class CatalogClient(BaseHttpClient):
-    def __init__(self) -> None:
-        super().__init__(get_settings().catalog_service_url, "catalog-service")
+    """Implements ``CatalogGateway``."""
+
+    service_name = "catalog-service"
 
     async def get_service(self, service_id: uuid.UUID, auth_header: str) -> dict[str, Any]:
         data = await self._request("GET", f"/services/{service_id}", auth_header)
@@ -107,8 +113,9 @@ class CatalogClient(BaseHttpClient):
 
 
 class IntegrationClient(BaseHttpClient):
-    def __init__(self) -> None:
-        super().__init__(get_settings().integration_service_url, "integration-service")
+    """Implements ``RepositoryGateway`` (read + commit-back)."""
+
+    service_name = "integration-service"
 
     async def list_branches(
         self, integration_id: uuid.UUID, project: str, auth_header: str
@@ -210,8 +217,9 @@ class IntegrationClient(BaseHttpClient):
 
 
 class UserClient(BaseHttpClient):
-    def __init__(self) -> None:
-        super().__init__(get_settings().user_service_url, "user-service")
+    """Implements ``TeamDirectory``."""
+
+    service_name = "user-service"
 
     async def get_team(self, team_id: uuid.UUID, auth_header: str) -> dict[str, Any]:
         data = await self._request("GET", f"/teams/{team_id}", auth_header, allow_404=True)

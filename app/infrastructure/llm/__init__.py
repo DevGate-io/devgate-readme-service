@@ -1,27 +1,14 @@
-"""LLM adapters: chat completion clients, prompt builders and response cache."""
+"""LLM adapters: one HTTP adapter per provider kind behind ``LlmGateway``."""
 
-from app.domain.errors import LlmError
-from app.domain.value_objects.llm import LlmConfig
-from app.infrastructure.llm.cache import get_cached, put_cached
-from app.infrastructure.llm.client import chat, test_provider
-from app.infrastructure.llm.prompts import (
-    PROMPT_VERSION,
-    SYSTEM_PROMPT,
-    build_repair_prompt,
-    build_user_prompt,
-    prompt_hash,
-)
+from app.infrastructure.llm.base import HttpLlmAdapter, LlmHttpOptions
+from app.infrastructure.llm.gateway import LlmGateway
+from app.infrastructure.llm.ollama import OllamaAdapter
+from app.infrastructure.llm.openai import OpenAiCompatibleAdapter
 
 __all__ = [
-    "PROMPT_VERSION",
-    "SYSTEM_PROMPT",
-    "LlmConfig",
-    "LlmError",
-    "build_repair_prompt",
-    "build_user_prompt",
-    "chat",
-    "get_cached",
-    "prompt_hash",
-    "put_cached",
-    "test_provider",
+    "HttpLlmAdapter",
+    "LlmGateway",
+    "LlmHttpOptions",
+    "OllamaAdapter",
+    "OpenAiCompatibleAdapter",
 ]
