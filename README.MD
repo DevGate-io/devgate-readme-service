@@ -160,7 +160,7 @@ Listener и Celery worker не имеют пользовательской се�
 | `CATALOG_SERVICE_URL` / `INTEGRATION_SERVICE_URL` / `USER_SERVICE_URL` | локальные порты 8084/8083/8081 | upstream |
 | `LOG_LEVEL` / `LOG_FORMAT` | `INFO` / `json` | `json` — строка на запись с `generation_id`, `service_id`, `stage`, `duration_ms`; `text` — для локального запуска |
 | `README_CREDENTIALS_KEY` | — | base64 32 байта для AES-256-GCM ключей провайдеров |
-| `LLM_DEFAULT_PROVIDER` | `ollama` (в k8s — `openai`) | `ollama` или `openai`; провайдеры обычно задаются в админке `/admin/readme` |
+| `LLM_DEFAULT_PROVIDER` | `ollama` (в k8s — `openai`) | `ollama` или `openai`; провайдеры обычно задаются в настройках `/settings/llm` |
 | `LLM_OLLAMA_BASE_URL` / `LLM_OLLAMA_MODEL` | `http://localhost:11434` / qwen2.5-coder | локальная LLM |
 | `LLM_API_BASE_URL` / `LLM_API_MODEL` / `LLM_API_KEY` | OpenAI-compatible | fallback-провайдер |
 | `README_COMMIT_AUTHOR_NAME/EMAIL` | `DevGate` / `devgate@devgate.local` | автор коммита |
