@@ -4,14 +4,17 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy import select
 
+from app.application.services.generation import GenerationDispatcher, GenerationOrder
 from app.application.services.generation.aborts import StepFailed, StepSkipped
 from app.application.services.generation.journal import SqlGenerationJournal
+from app.domain.errors import GenerationError, GenerationLocked
 from app.domain.models import (
     GenerationCommit,
     GenerationEvent,
     GenerationExecution,
     GenerationReview,
     ReadmeGeneration,
+    ReadmeSettings,
 )
 from app.infrastructure.persistence import SqlAlchemyUnitOfWorkFactory
 
@@ -136,3 +139,88 @@ async def test_record_swallows_persistence_error():
 
     journal = SqlGenerationJournal(BrokenFactory())  # type: ignore[arg-type]
     await journal.record(uuid.uuid4(), "worker_started")  # не должно бросить
+
+
+async def _queued_generation(container) -> uuid.UUID:
+    async with container.uow_factory() as uow:
+        settings = ReadmeSettings(
+            service_id=uuid.uuid4(),
+            integration_id=uuid.uuid4(),
+            repo_full_name="acme/payments-api",
+            branch="main",
+            output_path="README.md",
+            enabled=True,
+            created_by="admin",
+            updated_by="admin",
+        )
+        uow.settings.add(settings)
+        await uow.flush()
+        generation = await container.generation_factory.create(
+            uow, settings.id, GenerationOrder.manual("admin")
+        )
+        await uow.commit()
+        return generation.id
+
+
+@pytest.mark.asyncio
+async def test_dispatcher_records_published_task(container):
+    generation_id = await _queued_generation(container)
+
+    await container.dispatcher.dispatch(generation_id)
+
+    assert [event["code"] for event in container.journal.events] == ["task_published"]
+
+
+@pytest.mark.asyncio
+async def test_dispatcher_records_publish_failure_without_duplicate_failed(container):
+    class FailingQueue:
+        async def enqueue_generation(self, _generation_id):
+            raise RuntimeError("broker down")
+
+    generation_id = await _queued_generation(container)
+    dispatcher = GenerationDispatcher(FailingQueue(), container.uow_factory, container.journal)
+
+    with pytest.raises(GenerationError):
+        await dispatcher.dispatch(generation_id, mark_failed=True)
+
+    assert [event["code"] for event in container.journal.events] == ["task_publish_failed"]
+    async with container.uow_factory() as uow:
+        generation = await uow.generations.get(generation_id)
+    assert generation is not None
+    assert generation.execution.status == "failed"
+
+
+@pytest.mark.asyncio
+async def test_runner_records_worker_started_and_internal_failure(container, monkeypatch):
+    generation_id = await _queued_generation(container)
+
+    async def boom(*_args, **_kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(container.generation_runner._pipeline, "execute", boom)
+
+    await container.generation_runner.run(generation_id)
+
+    assert [event["code"] for event in container.journal.events] == [
+        "worker_started",
+        "failed",
+    ]
+    assert container.journal.events[1]["details"]["reason"] == "internal_error"
+
+
+@pytest.mark.asyncio
+async def test_runner_records_busy_lock(container, monkeypatch):
+    generation_id = await _queued_generation(container)
+
+    async def busy(_lock_key):
+        return None
+
+    monkeypatch.setattr(container.generation_runner._locks, "try_acquire", busy)
+
+    with pytest.raises(GenerationLocked):
+        await container.generation_runner.run(generation_id)
+
+    assert [event["code"] for event in container.journal.events] == [
+        "worker_started",
+        "lock_busy",
+    ]

@@ -3,7 +3,7 @@
 import logging
 import uuid
 
-from app.application.ports import TaskQueue, UnitOfWorkFactory
+from app.application.ports import GenerationJournal, TaskQueue, UnitOfWorkFactory
 from app.domain.errors import GenerationError
 
 logger = logging.getLogger(__name__)
@@ -12,9 +12,12 @@ logger = logging.getLogger(__name__)
 class GenerationDispatcher:
     """Enqueue after the DB commit; ``task_published_at`` is set in a separate transaction."""
 
-    def __init__(self, queue: TaskQueue, uow_factory: UnitOfWorkFactory) -> None:
+    def __init__(
+        self, queue: TaskQueue, uow_factory: UnitOfWorkFactory, journal: GenerationJournal
+    ) -> None:
         self._queue = queue
         self._uow_factory = uow_factory
+        self._journal = journal
 
     async def dispatch(self, generation_id: uuid.UUID, *, mark_failed: bool = False) -> None:
         try:
@@ -23,6 +26,9 @@ class GenerationDispatcher:
             logger.exception("Failed to enqueue generation %s", generation_id)
             if mark_failed:
                 await self._mark_publish_failed(generation_id)
+            await self._journal.record(
+                generation_id, "task_publish_failed", level="error", message=str(exc)
+            )
             raise GenerationError("task_publish_failed", str(exc)) from exc
 
         async with self._uow_factory() as uow:
@@ -30,6 +36,7 @@ class GenerationDispatcher:
             if generation is not None and generation.is_queued:
                 generation.mark_task_published()
                 await uow.commit()
+                await self._journal.record(generation_id, "task_published")
 
     async def _mark_publish_failed(self, generation_id: uuid.UUID) -> None:
         async with self._uow_factory() as uow:

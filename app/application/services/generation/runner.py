@@ -4,7 +4,7 @@ import logging
 import uuid
 
 from app.application.observability import log_context
-from app.application.ports import LockManager, UnitOfWorkFactory
+from app.application.ports import GenerationJournal, LockManager, UnitOfWorkFactory
 from app.application.services.audit_trail import AuditTrail
 from app.application.services.generation.outcomes import GenerationOutcomes
 from app.application.services.generation.pipeline import GenerationPipeline
@@ -27,19 +27,28 @@ class GenerationRunner:
         pipeline: GenerationPipeline,
         outcomes: GenerationOutcomes,
         audit: AuditTrail,
+        journal: GenerationJournal,
     ) -> None:
         self._uow_factory = uow_factory
         self._locks = locks
         self._pipeline = pipeline
         self._outcomes = outcomes
         self._audit = audit
+        self._journal = journal
 
     async def run(self, generation_id: uuid.UUID, auth_header: str | None = None) -> None:
         with log_context(generation_id=generation_id):
+            await self._journal.record(generation_id, "worker_started")
             try:
                 await self._run_locked(generation_id, auth_header)
             except GenerationLocked:
                 logger.info("generation lock is busy, the task will be retried")
+                await self._journal.record(
+                    generation_id,
+                    "lock_busy",
+                    level="warning",
+                    details={"retry_in_s": 60},
+                )
                 raise
             except Exception as exc:
                 logger.exception("Unhandled generation failure")
@@ -79,4 +88,11 @@ class GenerationRunner:
             generation.fail(None, f"internal error: {exc}")
             await self._outcomes.sync_push_target(uow, generation)
             await uow.commit()
+            await self._journal.record(
+                generation_id,
+                "failed",
+                level="error",
+                message=f"internal error: {exc}",
+                details={"reason": "internal_error"},
+            )
             await self._audit.internal_failure(generation)
