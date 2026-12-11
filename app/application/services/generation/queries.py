@@ -4,11 +4,13 @@ import uuid
 
 from app.application.dto.generations import (
     CurrentReadmeResponse,
+    GenerationEventResponse,
     GenerationResponse,
     GenerationSummary,
 )
 from app.application.mappers import (
     current_readme_response,
+    generation_event_response,
     generation_response,
     generation_summary,
 )
@@ -39,6 +41,13 @@ class GenerationQueryService:
     async def diff(self, uow: UnitOfWork, generation_id: uuid.UUID) -> str:
         document = (await self._load(uow, generation_id)).document
         return document.diff or "" if document is not None else ""
+
+    async def events(
+        self, uow: UnitOfWork, generation_id: uuid.UUID, *, limit: int = 200
+    ) -> list[GenerationEventResponse]:
+        await self._load(uow, generation_id)
+        rows = await uow.generation_events.list_for_generation(generation_id, limit=limit)
+        return [generation_event_response(row) for row in rows]
 
     @staticmethod
     async def _load(uow: UnitOfWork, generation_id: uuid.UUID) -> ReadmeGeneration:

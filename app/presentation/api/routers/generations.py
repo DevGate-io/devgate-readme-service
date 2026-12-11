@@ -5,6 +5,7 @@ from fastapi import APIRouter, Query, Response, status
 from app.application.dto.generations import (
     CurrentReadmeResponse,
     GenerationAccepted,
+    GenerationEventResponse,
     GenerationRequest,
     GenerationResponse,
     GenerationSummary,
@@ -68,6 +69,20 @@ async def get_generation_diff_endpoint(
 ) -> Response:
     diff = await queries.diff(uow, parse_uuid(generation_id, "generationId"))
     return Response(content=diff, media_type="text/plain; charset=utf-8")
+
+
+@router.get(
+    "/generations/{generation_id}/events",
+    response_model=list[GenerationEventResponse],
+)
+async def get_generation_events_endpoint(
+    queries: GenerationQueriesDep,
+    generation_id: str,
+    uow: UnitOfWorkDep,
+    _user: AuthDep,
+    limit: int = Query(default=200, ge=1, le=500),
+) -> list[GenerationEventResponse]:
+    return await queries.events(uow, parse_uuid(generation_id, "generationId"), limit=limit)
 
 
 @router.post(

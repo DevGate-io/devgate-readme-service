@@ -91,6 +91,7 @@ OpenAPI — `/readme/openapi.json`, Redoc — `/readme/redoc`.
 | GET | `/readme/services/{serviceId}/generations` | authenticated | история · `?limit=20&offset=0` (max 100) |
 | GET | `/readme/generations/{id}` | authenticated | content, originalContent, diff, review, sources, commit |
 | GET | `/readme/generations/{id}/diff` | authenticated | unified diff (`text/plain`) |
+| GET | `/readme/generations/{id}/events` | authenticated | журнал событий генерации · `?limit=200` (max 500) |
 | POST | `/readme/services/{serviceId}/generate` | authenticated; `force` — ADMIN | ручная генерация; результат уходит на ревью |
 | POST | `/readme/generations/{id}/cancel` | автор или ADMIN | отменить queued/running, в том числе зависший запуск; 204, повторная отмена — 204, завершённая генерация — 409 |
 | POST | `/readme/generations/{id}/retry` | ADMIN | повтор failed/skipped-генерации |

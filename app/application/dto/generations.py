@@ -7,7 +7,12 @@ from typing import Any
 from pydantic import Field, field_validator
 
 from app.application.dto.common import ApiModel
-from app.domain.enums import CommitStatus, GenerationStatus, ReviewStatus
+from app.domain.enums import (
+    CommitStatus,
+    GenerationEventLevel,
+    GenerationStatus,
+    ReviewStatus,
+)
 from app.domain.values import validate_branch
 
 
@@ -86,6 +91,16 @@ class GenerationResponse(ApiModel):
     created_at: datetime
     started_at: datetime | None = None
     finished_at: datetime | None = None
+
+
+class GenerationEventResponse(ApiModel):
+    id: uuid.UUID
+    created_at: datetime
+    level: GenerationEventLevel
+    code: str
+    stage: str | None = None
+    message: str | None = None
+    details: dict[str, Any] | None = None
 
 
 class CurrentReadmeResponse(ApiModel):

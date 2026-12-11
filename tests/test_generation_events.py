@@ -244,3 +244,55 @@ async def test_runner_records_busy_lock(container, monkeypatch):
         "worker_started",
         "lock_busy",
     ]
+
+
+@pytest.mark.asyncio
+async def test_events_endpoint_returns_ordered_events_and_limit(api_client, session_factory):
+    generation_id = await _generation(session_factory)
+    first_at = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+    async with session_factory() as session:
+        session.add_all(
+            [
+                GenerationEvent(
+                    generation_id=generation_id,
+                    code="worker_started",
+                    created_at=first_at,
+                ),
+                GenerationEvent(
+                    generation_id=generation_id,
+                    code="stage_started",
+                    stage="context",
+                    created_at=first_at + timedelta(seconds=1),
+                ),
+            ]
+        )
+        await session.commit()
+
+    response = await api_client.get(f"/readme/generations/{generation_id}/events")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [item["code"] for item in body] == ["worker_started", "stage_started"]
+    assert body[1]["stage"] == "context"
+    assert body[0]["createdAt"]
+
+    limited = await api_client.get(
+        f"/readme/generations/{generation_id}/events", params={"limit": 1}
+    )
+    assert [item["code"] for item in limited.json()] == ["worker_started"]
+
+
+@pytest.mark.asyncio
+async def test_events_endpoint_404_and_400(api_client):
+    missing = await api_client.get(f"/readme/generations/{uuid.uuid4()}/events")
+    assert missing.status_code == 404
+    invalid = await api_client.get("/readme/generations/not-a-uuid/events")
+    assert invalid.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_events_endpoint_returns_empty_list_for_old_generation(api_client, session_factory):
+    generation_id = await _generation(session_factory)
+    response = await api_client.get(f"/readme/generations/{generation_id}/events")
+    assert response.status_code == 200
+    assert response.json() == []

@@ -2,9 +2,11 @@
 
 import uuid
 from collections.abc import Iterable
+from typing import cast
 
 from app.application.dto.generations import (
     CurrentReadmeResponse,
+    GenerationEventResponse,
     GenerationResponse,
     GenerationSummary,
 )
@@ -18,7 +20,9 @@ from app.domain.constants import (
     DEFAULT_COOLDOWN_SECONDS,
     DEFAULT_OUTPUT_PATH,
 )
+from app.domain.enums import GenerationEventLevel
 from app.domain.models import (
+    GenerationEvent,
     LlmProvider,
     PushEvent,
     PushEventTarget,
@@ -134,6 +138,18 @@ def generation_response(row: ReadmeGeneration) -> GenerationResponse:
         created_at=row.created_at,
         started_at=row.execution.started_at,
         finished_at=row.execution.finished_at,
+    )
+
+
+def generation_event_response(row: GenerationEvent) -> GenerationEventResponse:
+    return GenerationEventResponse(
+        id=row.id,
+        created_at=row.created_at,
+        level=cast(GenerationEventLevel, row.level),
+        code=row.code,
+        stage=row.stage,
+        message=row.message,
+        details=row.details,
     )
 
 
