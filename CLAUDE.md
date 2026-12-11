@@ -61,10 +61,11 @@ make up         # docker compose: postgres/app/worker/listener
 | Domain | `app/domain/` | `constants`, `enums`, `errors` (+HTTP `status_code`/`detail`), `values`, `content` (`MarkdownValidator`, normalize/sha/diff), `templates` (`ReadmeTemplateEngine`, sandboxed Jinja2), `secrets` (маскирование) |
 | Domain (агрегаты) | `app/domain/models/` | SQLAlchemy-сущности **с поведением**: `ReadmeGeneration` (aggregate root: `queue/start/fail/skip/complete_draft/attach_document/edit_content/approve/reject/begin_commit/mark_committed/...`, guards `review_conflict/ensure_editable/ensure_ready_for_commit`), `ReadmeSettings` (`fingerprint/is_stale_for/should_auto_commit/unprocessed_push_after/cooldown_active/ensure_can_commit/commit_message_for/reconfigure`), `PushEventTarget.sync_with`, `ReadmeTemplate`, `LlmProvider` |
 | Domain (generation parts) | `app/domain/models/generation.py` | `ReadmeGeneration` (id/service/branch/version/sources/created_*) + 1:1 таблицы `GenerationExecution`, `GenerationDocument`, `GenerationTemplateSnapshot`, `GenerationLlmSnapshot`, `GenerationReview`, `GenerationCommit` (PK/FK `generation_id`, `ON DELETE CASCADE`) |
+| Domain (journal) | `app/domain/models/generation_event.py` | `GenerationEvent` — append-only событие прогона (`level`, `code`, `stage`, `message`, `details`) в `readme_generation_events` |
 | Domain (VO) | `app/domain/value_objects/` | `LlmConfig` |
-| Application (порты) | `app/application/ports/` | Protocol'ы: `UnitOfWork`/`UnitOfWorkFactory` + репозитории по агрегатам, `LlmClient`, `AuditPublisher`/`AuditEvent`, `TaskQueue`, `LockManager`, `SecretCipher`, `ServiceCredentials`, шлюзы `CatalogGateway`/`TeamDirectory`/`RepositoryReader`/`RepositoryWriter` (ISP) |
+| Application (порты) | `app/application/ports/` | Protocol'ы: `UnitOfWork`/`UnitOfWorkFactory` + репозитории по агрегатам, `LlmClient`, `AuditPublisher`/`AuditEvent`, `TaskQueue`, `LockManager`, `GenerationJournal`, `SecretCipher`, `ServiceCredentials`, шлюзы `CatalogGateway`/`TeamDirectory`/`RepositoryReader`/`RepositoryWriter` (ISP) |
 | Application | `app/application/dto/`, `mappers.py` | Pydantic DTO (camelCase-alias), entity → DTO |
-| Application | `app/application/services/generation/` | `GenerationOrder` (что генерировать), `GenerationFactory` (версия + supersede), `GenerationDispatcher` (Celery + `task_published_at`), `GenerationRunner` (lock, internal failure, `mark_failed`), `GenerationPipeline` (один прогон), `TemplateResolver`/`ProviderResolver`, `ReadmeComposer` + `ReadmePromptBuilder` + `LlmReadmeWriter` (кэш/LLM/валидация/repair), `DraftFinalizer`, `GenerationOutcomes` (fail/skip + push target + аудит), `FollowUpScheduler`, `ManualGenerationService`, `GenerationQueryService`; ранние выходы — исключения `StepFailed`/`StepSkipped`, которые сами себя записывают |
+| Application | `app/application/services/generation/` | `GenerationOrder` (что генерировать), `GenerationFactory` (версия + supersede), `GenerationDispatcher` (Celery + `task_published_at`), `GenerationRunner` (lock, internal failure, `mark_failed`), `GenerationPipeline` (один прогон), `SqlGenerationJournal` (append-only журнал), `TemplateResolver`/`ProviderResolver`, `ReadmeComposer` + `ReadmePromptBuilder` + `LlmReadmeWriter` (кэш/LLM/валидация/repair), `DraftFinalizer`, `GenerationOutcomes` (fail/skip + push target + аудит), `FollowUpScheduler`, `ManualGenerationService`, `GenerationQueryService`; ранние выходы — исключения `StepFailed`/`StepSkipped`, которые сами себя записывают |
 | Application | `app/application/services/commit/` | `CommitService` (optimistic commit), `CommitGate` (approve → commit, все проверки) |
 | Application | `app/application/services/context/` | `ContextService` (оркестратор) + `CatalogContextLoader`, `RepositoryContextLoader`, `ContextFileSelector`, `ContextFileFetcher`, `RepositoryAnalyzer`; стратегии `DependencyParser` (по экосистеме) и `CommandDetector` (по build-инструменту) |
 | Application | `app/application/services/push/` | `PushService`, `PushTargetPlanner`, `PushTriggerPolicy` (+`BotIdentity`, `RelevantChangesFilter`), `PushEventQueryService` |
@@ -80,7 +81,7 @@ make up         # docker compose: postgres/app/worker/listener
 | Composition root | `app/container.py` | `Adapters` (все реализации портов, `Adapters.from_settings`) + `Container` (сборка use cases); `get_container()` — один экземпляр на процесс. Единственное место, где создаются зависимости и читается `Settings` |
 | Bootstrap | `app/main.py` (`create_app`), `app/listener.py`, `app/config.py` | FastAPI app, тонкий entrypoint `python -m app.listener`, pydantic-settings |
 | Workers | `app/workers/` | Celery app + `readme.generate` → `GenerationRunner` (retry на lock, max 10 × 60 s) |
-| Migrations | `alembic/versions/20261023_initial.py`, `20261024_review.py`, `20261028_generation_parts.py` | схема, review-поля, вынос частей генерации в 1:1 таблицы; проверено `alembic upgrade/downgrade` на PostgreSQL 16 |
+| Migrations | `alembic/versions/20261023_initial.py`, `20261024_review.py`, `20261028_generation_parts.py`, `20261211_generation_events.py` | схема, review-поля, вынос частей генерации в 1:1 таблицы, журнал событий; проверено `alembic upgrade/downgrade` на PostgreSQL 16 |
 | Docker | `docker/` | Dockerfile + compose (app/worker/listener/Postgres), `app_network` external |
 | Tests | `tests/` | pytest + pytest-asyncio на SQLite; тестовый `Container` с фейковыми адаптерами |
 | Docs | `docs/uml/` | PlantUML-диаграммы системы: use cases, классы (сущности и сервисы/порты), deploy (см. `docs/uml/README.md`) |
@@ -193,6 +194,18 @@ make up         # docker compose: postgres/app/worker/listener
   Prometheus ходит напрямую на `devgate-readme-service:8091` (job `readme-service`).
 - Дашборд Grafana — `k8s/monitoring/grafana-dashboard-readme.yaml`.
 
+### Журнал генерации
+
+- `GenerationJournal` (`SqlGenerationJournal`) пишет события в `readme_generation_events`
+  **best-effort**: отдельный короткий UoW, ошибка записи только логируется и не меняет исход
+  генерации. События видны API во время долгого LLM-вызова — в отличие от логов в stdout.
+- `journal.stage(id, stage)` пишет `stage_started`/`stage_finished` с `duration_ms`;
+  `StepSkipped` внутри этапа даёт `stage_finished` с `aborted: true` и `reason`, а не
+  `stage_failed`. Терминальные `failed`/`skipped` пишет `GenerationOutcomes`, `cancelled` —
+  `ManualGenerationService`; не дублируй их вручную.
+- API: `GET /readme/generations/{id}/events?limit=200` (max 500), 404 для несуществующей
+  генерации. Старые генерации без событий отдают пустой список.
+
 ### API и ошибки
 
 - Все ответы — camelCase (`alias_generator=to_camel`); вход принимает и snake_case.
@@ -267,6 +280,13 @@ make up         # docker compose: postgres/app/worker/listener
 22. **Контракт `scm.push` закреплён golden-файлом** `tests/fixtures/scm_push_message.json`
     (копия `devgate-integration-service/src/test/resources/contracts/scm-push-message.json`).
     Меняешь поле — меняй оба файла и DTO `ScmPushMessage`.
+23. **Журнал не должен ломать генерацию.** `SqlGenerationJournal.record` глотает ошибки БД
+    (best-effort) и обрезает `message` до 2000 символов; не добавляй туда содержимое README
+    и секреты. Терминальное событие `failed` пишет только `GenerationOutcomes`, иначе в
+    журнале появятся дубли.
+24. **Pipeline/e2e-тесты используют `RecordingJournal`.** `SqlGenerationJournal` с тестовой
+    SQLite нельзя совмещать с параллельной транзакцией: `StaticPool` делит одно соединение.
+    Для тестов API журнала — отдельные строки в БД и `session_factory`.
 
 ## 6. Тесты и проверки
 
@@ -277,7 +297,7 @@ make up         # docker compose: postgres/app/worker/listener
 .venv/bin/python -m pytest -q
 ```
 
-Сейчас 258 тестов: API (settings/templates/providers/push-events), manual generation,
+Сейчас 275 тестов: API (settings/templates/providers/push-events), manual generation,
 validation failure + repair, follow-up после push во время генерации, аудит-payload,
 review (edit/reject/approve, RBAC, supersede), listener (dedupe/skip/disabled/branch/bot
 marker/cooldown), commit (no_changes/success/create/conflict/review gate + причины отказа),
