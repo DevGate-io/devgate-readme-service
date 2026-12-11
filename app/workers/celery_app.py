@@ -8,7 +8,7 @@ from app.infrastructure.observability import configure_logging
 
 cfg = get_settings()
 
-celery_app = Celery("devgate_readme", broker=cfg.amqp_url)
+celery_app = Celery("devgate_readme", broker=cfg.amqp_url, include=["app.workers.tasks"])
 celery_app.conf.update(
     task_serializer="json",
     accept_content=["json"],

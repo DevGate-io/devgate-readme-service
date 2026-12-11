@@ -30,7 +30,7 @@ from app.domain.content import content_sha256, make_diff
 from app.domain.errors import ConflictError, GenerationError
 from app.domain.models.base import Base, created_at, optional_json, uuid_pk
 
-_TERMINAL_STATUSES = frozenset({"succeeded", "skipped", "failed"})
+_TERMINAL_STATUSES = frozenset({"succeeded", "skipped", "failed", "cancelled"})
 
 
 def _utcnow() -> datetime:
@@ -336,6 +336,13 @@ class ReadmeGeneration(Base):
         return self.llm.model if self.llm is not None else None
 
     # ---- run lifecycle -------------------------------------------------------------
+
+    def cancel(self) -> None:
+        if not self.is_active:
+            raise ConflictError("generation is already finished")
+        self.finish()
+        self.execution.status = "cancelled"
+        self.commit.status = "skipped"
 
     def start(self, now: datetime | None = None) -> None:
         self.execution.status = "running"

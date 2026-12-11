@@ -138,6 +138,12 @@ class PushService:
             target = await uow.push_events.get_target(target_id)
             if target is None:
                 return
+            if target.generation_id is not None:
+                status = await uow.generations.execution_status(
+                    target.generation_id, for_update=True
+                )
+                if status == "cancelled":
+                    return
             if failed_reason is None:
                 target.queue()
             else:

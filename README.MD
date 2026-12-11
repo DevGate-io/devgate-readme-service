@@ -92,6 +92,7 @@ OpenAPI — `/readme/openapi.json`, Redoc — `/readme/redoc`.
 | GET | `/readme/generations/{id}` | authenticated | content, originalContent, diff, review, sources, commit |
 | GET | `/readme/generations/{id}/diff` | authenticated | unified diff (`text/plain`) |
 | POST | `/readme/services/{serviceId}/generate` | authenticated; `force` — ADMIN | ручная генерация; результат уходит на ревью |
+| POST | `/readme/generations/{id}/cancel` | автор или ADMIN | отменить queued/running, в том числе зависший запуск; 204, повторная отмена — 204, завершённая генерация — 409 |
 | POST | `/readme/generations/{id}/retry` | ADMIN | повтор failed/skipped-генерации |
 | PATCH | `/readme/generations/{id}/content` | reviewer | редактировать Markdown; сбрасывает решение в pending |
 | POST | `/readme/generations/{id}/approve` | reviewer | одобрить и закоммитить README |
@@ -122,7 +123,7 @@ Legacy-поле `commit=true` при `review_required=true` возвращает
 ### Статусы
 
 ```text
-status:        queued → running → succeeded | failed | skipped
+status:        queued → running → succeeded | failed | skipped | cancelled
 review_status: none | pending → approved | rejected
                         └────→ superseded
 commit_status: none → pending → committed | failed | skipped

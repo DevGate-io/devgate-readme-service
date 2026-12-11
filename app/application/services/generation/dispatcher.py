@@ -33,6 +33,7 @@ class GenerationDispatcher:
 
     async def _mark_publish_failed(self, generation_id: uuid.UUID) -> None:
         async with self._uow_factory() as uow:
+            await uow.generations.execution_status(generation_id, for_update=True)
             generation = await uow.generations.get(generation_id)
             if generation is not None and generation.is_queued:
                 generation.fail(None, "task_publish_failed")

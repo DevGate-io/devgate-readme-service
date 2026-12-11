@@ -92,6 +92,16 @@ async def generate_now_endpoint(
     return _accepted(generation)
 
 
+@router.post("/generations/{generation_id}/cancel", status_code=status.HTTP_204_NO_CONTENT)
+async def cancel_generation_endpoint(
+    generations: ManualGenerationsDep, generation_id: str, uow: UnitOfWorkDep, user: AuthDep
+) -> Response:
+    await generations.cancel(
+        uow, parse_uuid(generation_id, "generationId"), actor=current_actor(user), role=user.role
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.post(
     "/generations/{generation_id}/retry",
     response_model=GenerationAccepted,

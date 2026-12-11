@@ -97,6 +97,8 @@ class PushEventTarget(Base):
         if execution.status == "succeeded":
             self.status = "done"
             self.reason = None
+        elif execution.status == "cancelled":
+            self.skip("cancelled")
         elif execution.status == "skipped":
             self.skip(execution.skip_reason or "skipped")
         elif execution.status == "failed":

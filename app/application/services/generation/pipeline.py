@@ -28,6 +28,10 @@ from app.domain.models import ReadmeGeneration, ReadmeSettings
 logger = logging.getLogger(__name__)
 
 
+class RunCancelled(Exception):
+    """Cancellation was already persisted by the API."""
+
+
 class GenerationPipeline:
     def __init__(
         self,
@@ -53,6 +57,8 @@ class GenerationPipeline:
     async def execute(
         self, uow: UnitOfWork, generation_id: uuid.UUID, auth_header: str | None
     ) -> None:
+        if await uow.generations.execution_status(generation_id, for_update=True) != "queued":
+            return
         generation = await uow.generations.get(generation_id)
         if generation is None or not generation.is_queued:
             return
@@ -66,7 +72,10 @@ class GenerationPipeline:
             version=generation.version,
         ):
             logger.info("generation started")
-            await self._execute_started(uow, generation, auth_header)
+            try:
+                await self._execute_started(uow, generation, auth_header)
+            except RunCancelled:
+                return
             execution = generation.execution
             logger.info(
                 "generation finished",
@@ -84,6 +93,8 @@ class GenerationPipeline:
     ) -> None:
         settings = await uow.settings.get_by_service(generation.service_id)
         if settings is None:
+            if await uow.generations.execution_status(generation.id, for_update=True) != "running":
+                raise RunCancelled
             await self._outcomes.fail(
                 uow, generation, "settings_not_found", "settings were deleted"
             )
@@ -92,6 +103,8 @@ class GenerationPipeline:
         try:
             await self._produce(uow, generation, settings, auth_header)
         except GenerationAborted as abort:
+            if await uow.generations.execution_status(generation.id, for_update=True) != "running":
+                raise RunCancelled from abort
             await abort.record(self._outcomes, uow, generation)
         await self._followups.schedule_after(uow, settings, generation)
 
@@ -126,6 +139,8 @@ class GenerationPipeline:
         except ContextError as exc:
             raise StepFailed("context_failed", str(exc)) from exc
 
+        if await uow.generations.execution_status(generation.id) != "running":
+            raise RunCancelled
         with log_stage(logger, "compose"):
             draft = await self._composer.compose(
                 uow,
@@ -135,6 +150,9 @@ class GenerationPipeline:
                 provider=provider,
                 context=context,
             )
+        # Serialize acceptance of the result (including legacy commit) with cancellation.
+        if await uow.generations.execution_status(generation.id, for_update=True) != "running":
+            raise RunCancelled
         generation.attach_document(
             content=draft.content,
             output_path=settings.output_path,

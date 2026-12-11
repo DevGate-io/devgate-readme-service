@@ -521,3 +521,36 @@ async def test_failed_stage_is_logged_with_its_error_type(
     assert (compose["status"], compose["error_type"]) == ("error", "StepFailed")
     [finished] = [e for e in run if e["message"] == "generation finished"]
     assert (finished["status"], finished["reason"]) == ("failed", "llm_failed")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("when", ["queued", "running"])
+async def test_cancel_push_prevents_legacy_commit(
+    when, e2e, api, session_factory, llm, github, published
+):
+    await _create_settings(session_factory, review_required=False, auto_commit=True)
+    await e2e.push_service.process(_push(after="d" * 40, delivery_id="cancel-me"))
+    (generation_id,) = published
+    url = f"/readme/generations/{generation_id}"
+
+    if when == "queued":
+        assert (await api.post(f"{url}/cancel")).status_code == 204
+    else:
+
+        async def cancel_during_llm(*_args):
+            assert (await api.get(url)).json()["status"] == "running"
+            assert (await api.post(f"{url}/cancel")).status_code == 204
+            return _readme()
+
+        llm.chat = cancel_during_llm
+
+    await e2e.generation_runner.run(generation_id)
+    assert (await api.post(f"{url}/cancel")).status_code == 204
+    result = (await api.get(url)).json()
+    assert result["status"] == "cancelled"
+    assert result["reviewStatus"] == "none"
+    assert result["content"] is None
+    assert result["finishedAt"]
+    assert github.commits == []
+    target = (await api.get("/readme/push-events")).json()[0]["targets"][0]
+    assert (target["status"], target["reason"]) == ("skipped", "cancelled")

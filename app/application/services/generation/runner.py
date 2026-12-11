@@ -48,6 +48,7 @@ class GenerationRunner:
     async def mark_failed(self, generation_id: uuid.UUID, reason: str, error: str) -> None:
         """Fail an orphaned queued/running generation (e.g. lock retries exhausted)."""
         async with self._uow_factory() as uow:
+            await uow.generations.execution_status(generation_id, for_update=True)
             generation = await uow.generations.get(generation_id)
             if generation is None or not generation.is_active:
                 return
@@ -71,6 +72,7 @@ class GenerationRunner:
 
     async def _record_internal_failure(self, generation_id: uuid.UUID, exc: Exception) -> None:
         async with self._uow_factory() as uow:
+            await uow.generations.execution_status(generation_id, for_update=True)
             generation = await uow.generations.get(generation_id)
             if generation is None or generation.is_finished:
                 return

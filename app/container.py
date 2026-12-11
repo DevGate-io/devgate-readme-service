@@ -176,6 +176,7 @@ class Container:
         self.commit_gate = CommitGate(self.commit_service, outcomes, infra.credentials)
 
         prompts = ReadmePromptBuilder()
+        followups = FollowUpScheduler(self.generation_factory, self.dispatcher)
         pipeline = GenerationPipeline(
             credentials=infra.credentials,
             templates=TemplateResolver(template_engine),
@@ -186,12 +187,14 @@ class Container:
             ),
             finalizer=DraftFinalizer(self.commit_service, outcomes, audit),
             outcomes=outcomes,
-            followups=FollowUpScheduler(self.generation_factory, self.dispatcher),
+            followups=followups,
         )
         self.generation_runner = GenerationRunner(
             self.uow_factory, locks, pipeline, outcomes, audit
         )
-        self.manual_generations = ManualGenerationService(self.generation_factory, self.dispatcher)
+        self.manual_generations = ManualGenerationService(
+            self.generation_factory, self.dispatcher, followups
+        )
         self.generation_queries = GenerationQueryService()
         self.metrics_service = MetricsService()
 

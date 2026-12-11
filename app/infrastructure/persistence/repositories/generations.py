@@ -23,6 +23,16 @@ class SqlAlchemyGenerationRepository:
     async def get(self, generation_id: uuid.UUID) -> ReadmeGeneration | None:
         return await self._session.get(ReadmeGeneration, generation_id)
 
+    async def execution_status(
+        self, generation_id: uuid.UUID, *, for_update: bool = False
+    ) -> str | None:
+        query = select(GenerationExecution.status).where(
+            GenerationExecution.generation_id == generation_id
+        )
+        if for_update:
+            query = query.with_for_update()
+        return await self._session.scalar(query)
+
     def add(self, generation: ReadmeGeneration) -> None:
         self._session.add(generation)
 

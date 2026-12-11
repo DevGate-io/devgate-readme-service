@@ -249,3 +249,35 @@ async def test_settings_lookup_is_scoped_by_service(api_client, session_factory)
     async with session_factory() as session:
         rows = (await session.scalars(select(ReadmeSettings))).all()
     assert len(rows) == 1
+
+
+@pytest.mark.asyncio
+async def test_member_can_cancel_own_active_generation_only(api_client, session_factory):
+    from app.infrastructure.security.jwt import AuthenticatedUser
+    from app.main import app
+    from app.presentation.api.dependencies import require_auth
+
+    app.dependency_overrides[require_auth] = lambda: AuthenticatedUser(
+        sub="member", user_id="member-id", role="MEMBER"
+    )
+    for owner, status, expected in (
+        ("member-id", "queued", 204),
+        ("another-member", "running", 404),
+        ("member-id", "succeeded", 409),
+    ):
+        async with session_factory() as session:
+            generation = ReadmeGeneration(
+                service_id=uuid.uuid4(),
+                branch="main",
+                version=1,
+                execution=GenerationExecution(status=status, trigger="manual"),
+                review=GenerationReview(status="none"),
+                commit=GenerationCommit(status="none"),
+                created_by=owner,
+            )
+            session.add(generation)
+            await session.commit()
+            url = f"/readme/generations/{generation.id}"
+        assert (await api_client.post(f"{url}/cancel")).status_code == expected
+        result = await api_client.get(url)
+        assert result.json()["status"] == ("cancelled" if expected == 204 else status)

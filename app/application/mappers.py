@@ -107,6 +107,7 @@ def generation_response(row: ReadmeGeneration) -> GenerationResponse:
         }
     document = row.document
     return GenerationResponse(
+        created_by=row.created_by,
         id=row.id,
         service_id=row.service_id,
         branch=row.branch,

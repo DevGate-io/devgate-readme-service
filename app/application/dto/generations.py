@@ -59,6 +59,7 @@ class GenerationSummary(ApiModel):
 
 
 class GenerationResponse(ApiModel):
+    created_by: str
     id: uuid.UUID
     service_id: uuid.UUID
     branch: str

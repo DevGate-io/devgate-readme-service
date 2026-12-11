@@ -8,6 +8,7 @@ from app.application.dto.generations import GenerationRequest
 from app.application.ports import UnitOfWork
 from app.application.services.generation.dispatcher import GenerationDispatcher
 from app.application.services.generation.factory import GenerationFactory
+from app.application.services.generation.followup import FollowUpScheduler
 from app.application.services.generation.order import GenerationOrder
 from app.domain.errors import (
     ConflictError,
@@ -22,7 +23,13 @@ from app.domain.models import ReadmeGeneration
 class ManualGenerationService:
     """Creates a pending-review draft on demand; ``force``/``commit`` are ADMIN-only."""
 
-    def __init__(self, factory: GenerationFactory, dispatcher: GenerationDispatcher) -> None:
+    def __init__(
+        self,
+        factory: GenerationFactory,
+        dispatcher: GenerationDispatcher,
+        followups: FollowUpScheduler,
+    ) -> None:
+        self._followups = followups
         self._factory = factory
         self._dispatcher = dispatcher
 
@@ -72,6 +79,25 @@ class ManualGenerationService:
             branch=body.branch,
         )
         return await self._create_and_dispatch(uow, settings.id, order)
+
+    async def cancel(
+        self, uow: UnitOfWork, generation_id: uuid.UUID, *, actor: str, role: str
+    ) -> None:
+        status = await uow.generations.execution_status(generation_id, for_update=True)
+        generation = await uow.generations.get(generation_id)
+        if generation is None or (role != "ADMIN" and generation.created_by != actor):
+            raise NotFoundError("generation not found")
+        if status == "cancelled":
+            return
+        generation.cancel()
+        target = await uow.push_events.target_for_generation(generation_id)
+        if target is not None:
+            target.sync_with(generation)
+        await uow.commit()
+        if generation.is_push_triggered:
+            settings = await uow.settings.get_by_service(generation.service_id)
+            if settings is not None:
+                await self._followups.schedule_after(uow, settings, generation)
 
     async def retry(
         self, uow: UnitOfWork, generation_id: uuid.UUID, *, actor: str
