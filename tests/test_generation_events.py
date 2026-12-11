@@ -4,7 +4,12 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy import select
 
-from app.application.services.generation import GenerationDispatcher, GenerationOrder
+from app.application.services.audit_trail import AuditTrail
+from app.application.services.generation import (
+    GenerationDispatcher,
+    GenerationOrder,
+    GenerationOutcomes,
+)
 from app.application.services.generation.aborts import StepFailed, StepSkipped
 from app.application.services.generation.journal import SqlGenerationJournal
 from app.domain.errors import GenerationError, GenerationLocked
@@ -206,6 +211,21 @@ async def test_runner_records_worker_started_and_internal_failure(container, mon
         "failed",
     ]
     assert container.journal.events[1]["details"]["reason"] == "internal_error"
+
+
+@pytest.mark.asyncio
+async def test_outcomes_skip_records_terminal_event(container):
+    generation_id = await _queued_generation(container)
+    outcomes = GenerationOutcomes(AuditTrail(container.adapters.audit), container.journal)
+
+    async with container.uow_factory() as uow:
+        generation = await uow.generations.get(generation_id)
+        assert generation is not None
+        await outcomes.skip(uow, generation, "superseded")
+
+    assert container.journal.events[-1]["code"] == "skipped"
+    assert container.journal.events[-1]["details"] == {"reason": "superseded"}
+    assert container.journal.events[-1]["level"] == "warning"
 
 
 @pytest.mark.asyncio

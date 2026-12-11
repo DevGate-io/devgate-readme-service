@@ -175,7 +175,7 @@ class Container:
         # ---- generation lifecycle ----------------------------------------------------
         self.generation_factory = GenerationFactory()
         self.dispatcher = GenerationDispatcher(infra.task_queue, self.uow_factory, self.journal)
-        outcomes = GenerationOutcomes(audit)
+        outcomes = GenerationOutcomes(audit, self.journal)
         self.commit_service = CommitService(
             infra.repository,
             audit,
@@ -193,9 +193,10 @@ class Container:
             composer=ReadmeComposer(
                 template_engine, prompts, LlmReadmeWriter(infra.llm, validator, prompts)
             ),
-            finalizer=DraftFinalizer(self.commit_service, outcomes, audit),
+            finalizer=DraftFinalizer(self.commit_service, outcomes, audit, self.journal),
             outcomes=outcomes,
             followups=followups,
+            journal=self.journal,
         )
         self.generation_runner = GenerationRunner(
             self.uow_factory, locks, pipeline, outcomes, audit, self.journal

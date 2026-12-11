@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from app.application.ports import UnitOfWork
+from app.application.ports import GenerationJournal, UnitOfWork
 from app.application.services.audit_trail import AuditTrail
 from app.application.services.commit.service import CommitService
 from app.application.services.generation.aborts import StepSkipped
@@ -12,11 +12,16 @@ from app.domain.models import ReadmeGeneration, ReadmeSettings
 
 class DraftFinalizer:
     def __init__(
-        self, commits: CommitService, outcomes: GenerationOutcomes, audit: AuditTrail
+        self,
+        commits: CommitService,
+        outcomes: GenerationOutcomes,
+        audit: AuditTrail,
+        journal: GenerationJournal,
     ) -> None:
         self._commits = commits
         self._outcomes = outcomes
         self._audit = audit
+        self._journal = journal
 
     async def finalize(
         self,
@@ -75,3 +80,4 @@ class DraftFinalizer:
         await self._audit.draft_generated(generation, target_label=target_label)
         if generation.is_pending_review:
             await self._audit.review_requested(generation, target_label=target_label)
+            await self._journal.record(generation.id, "review_requested")

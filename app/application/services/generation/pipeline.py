@@ -9,7 +9,7 @@ import uuid
 from typing import Any
 
 from app.application.observability import log_context, log_stage
-from app.application.ports import ServiceCredentials, UnitOfWork
+from app.application.ports import GenerationJournal, ServiceCredentials, UnitOfWork
 from app.application.services.context import ContextRequest, ContextService, RepositoryRef
 from app.application.services.generation.aborts import GenerationAborted, StepFailed, StepSkipped
 from app.application.services.generation.composer import ReadmeComposer
@@ -44,6 +44,7 @@ class GenerationPipeline:
         finalizer: DraftFinalizer,
         outcomes: GenerationOutcomes,
         followups: FollowUpScheduler,
+        journal: GenerationJournal,
     ) -> None:
         self._credentials = credentials
         self._templates = templates
@@ -53,6 +54,7 @@ class GenerationPipeline:
         self._finalizer = finalizer
         self._outcomes = outcomes
         self._followups = followups
+        self._journal = journal
 
     async def execute(
         self, uow: UnitOfWork, generation_id: uuid.UUID, auth_header: str | None
@@ -87,6 +89,15 @@ class GenerationPipeline:
                     "duration_ms": execution.duration_ms,
                 },
             )
+            if execution.status == "succeeded":
+                await self._journal.record(
+                    generation.id,
+                    "succeeded",
+                    details={
+                        "review_status": generation.review.status,
+                        "commit_status": generation.commit.status,
+                    },
+                )
 
     async def _execute_started(
         self, uow: UnitOfWork, generation: ReadmeGeneration, auth_header: str | None
@@ -123,33 +134,35 @@ class GenerationPipeline:
         auth = auth_header or self._credentials.auth_header()
         try:
             with log_stage(logger, "context"):
-                context = await self._context.collect(
-                    ContextRequest(
-                        service_id=generation.service_id,
-                        repository=RepositoryRef(
-                            integration_id=settings.integration_id or uuid.UUID(int=0),
-                            repo_full_name=settings.repo_full_name or "",
-                            branch=generation.branch,
-                        ),
-                        output_path=settings.output_path,
-                        auth_header=auth,
-                        push_commits=await self._push_commits(uow, generation, settings),
+                async with self._journal.stage(generation.id, "context"):
+                    context = await self._context.collect(
+                        ContextRequest(
+                            service_id=generation.service_id,
+                            repository=RepositoryRef(
+                                integration_id=settings.integration_id or uuid.UUID(int=0),
+                                repo_full_name=settings.repo_full_name or "",
+                                branch=generation.branch,
+                            ),
+                            output_path=settings.output_path,
+                            auth_header=auth,
+                            push_commits=await self._push_commits(uow, generation, settings),
+                        )
                     )
-                )
         except ContextError as exc:
             raise StepFailed("context_failed", str(exc)) from exc
 
         if await uow.generations.execution_status(generation.id) != "running":
             raise RunCancelled
         with log_stage(logger, "compose"):
-            draft = await self._composer.compose(
-                uow,
-                generation=generation,
-                settings=settings,
-                template=template,
-                provider=provider,
-                context=context,
-            )
+            async with self._journal.stage(generation.id, "compose"):
+                draft = await self._composer.compose(
+                    uow,
+                    generation=generation,
+                    settings=settings,
+                    template=template,
+                    provider=provider,
+                    context=context,
+                )
         # Serialize acceptance of the result (including legacy commit) with cancellation.
         if await uow.generations.execution_status(generation.id, for_update=True) != "running":
             raise RunCancelled
@@ -163,14 +176,15 @@ class GenerationPipeline:
         generation.sources = draft.sources
 
         with log_stage(logger, "finalize"):
-            await self._finalizer.finalize(
-                uow,
-                generation,
-                settings,
-                initial_fingerprint=initial_fingerprint,
-                auth_header=auth,
-                target_label=context.display_name or str(generation.service_id),
-            )
+            async with self._journal.stage(generation.id, "finalize"):
+                await self._finalizer.finalize(
+                    uow,
+                    generation,
+                    settings,
+                    initial_fingerprint=initial_fingerprint,
+                    auth_header=auth,
+                    target_label=context.display_name or str(generation.service_id),
+                )
 
     async def _resolve(
         self, uow: UnitOfWork, generation: ReadmeGeneration, settings: ReadmeSettings

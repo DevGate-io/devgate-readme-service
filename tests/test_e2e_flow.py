@@ -14,7 +14,6 @@ import pytest
 from sqlalchemy import select
 
 from app.application.dto.scm import PushActor, PushCommit, PushRepository, ScmPushMessage
-from app.application.services.generation import GenerationDispatcher
 from app.domain.errors import UpstreamError, UpstreamNotFoundError
 from app.domain.models import PushEventTarget, ReadmeGeneration, ReadmeSettings
 
@@ -138,15 +137,9 @@ def e2e(make_container, github):
 
 
 @pytest.fixture
-def published(monkeypatch) -> list[uuid.UUID]:
+def published(task_queue) -> list[uuid.UUID]:
     """Celery stand-in: remember what would have been enqueued."""
-    ids: list[uuid.UUID] = []
-
-    async def fake_dispatch(_self, generation_id: uuid.UUID, **_kwargs) -> None:
-        ids.append(generation_id)
-
-    monkeypatch.setattr(GenerationDispatcher, "dispatch", fake_dispatch)
-    return ids
+    return task_queue.published
 
 
 @pytest.fixture
@@ -226,6 +219,26 @@ async def test_push_to_commit_with_human_review(
     await e2e.generation_runner.run(generation_id)
     assert github.files == original_files
     assert github.commits == []
+
+    codes = [
+        event["code"] for event in e2e.journal.events if event["generation_id"] == generation_id
+    ]
+    assert "task_published" in codes
+    assert "worker_started" in codes
+    stage_names = {
+        event["stage"]
+        for event in e2e.journal.events
+        if event["generation_id"] == generation_id and event["code"] == "stage_started"
+    }
+    assert stage_names == {"context", "compose", "finalize"}
+    assert "review_requested" in codes
+    assert "succeeded" in codes
+    succeeded = next(
+        event
+        for event in e2e.journal.events
+        if event["generation_id"] == generation_id and event["code"] == "succeeded"
+    )
+    assert succeeded["details"] == {"review_status": "pending", "commit_status": "none"}
 
     draft = (await api.get(f"/readme/generations/{generation_id}")).json()
     assert draft["status"] == "succeeded"
@@ -409,6 +422,11 @@ async def test_new_push_supersedes_unreviewed_draft(
     stale = await api.post(f"/readme/generations/{published[0]}/approve", json={})
     assert stale.status_code == 409
     assert github.commits == []
+    assert not any(
+        event["code"] == "commit_started"
+        for event in e2e.journal.events
+        if event["generation_id"] == published[0]
+    )
 
     fresh = await api.post(f"/readme/generations/{published[1]}/approve", json={})
     assert fresh.status_code == 200, fresh.text
@@ -455,6 +473,13 @@ async def test_llm_outage_fails_generation_and_leaves_repository_untouched(
     assert detail["skipReason"] == "llm_failed"
     assert github.files == original
     assert github.commits == []
+
+    events = [event for event in e2e.journal.events if event["generation_id"] == published[0]]
+    codes = [event["code"] for event in events]
+    assert "stage_failed" in codes
+    assert [event["stage"] for event in events if event["code"] == "stage_failed"] == ["compose"]
+    assert "failed" in codes
+    assert "succeeded" not in codes
 
 
 @pytest.mark.asyncio
