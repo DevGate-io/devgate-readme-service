@@ -12,6 +12,7 @@ from app.application.ports.gateways import (
 from app.application.ports.llm import LlmClient
 from app.application.ports.locks import DistributedLock, LockManager
 from app.application.ports.persistence import (
+    GenerationEventRepository,
     GenerationRepository,
     LlmCacheRepository,
     MetricsRepository,
@@ -30,6 +31,7 @@ __all__ = [
     "AuditPublisher",
     "CatalogGateway",
     "DistributedLock",
+    "GenerationEventRepository",
     "GenerationRepository",
     "LlmCacheRepository",
     "LlmClient",

@@ -19,6 +19,7 @@ from app.application.metrics import (
     PushResultCount,
 )
 from app.domain.models import (
+    GenerationEvent,
     LlmProvider,
     PushEvent,
     PushEventTarget,
@@ -155,6 +156,14 @@ class ProviderRepository(Protocol):
     def add(self, provider: LlmProvider) -> None: ...
 
 
+class GenerationEventRepository(Protocol):
+    def add(self, event: GenerationEvent) -> None: ...
+
+    async def list_for_generation(
+        self, generation_id: uuid.UUID, *, limit: int
+    ) -> Sequence[GenerationEvent]: ...
+
+
 class LlmCacheRepository(Protocol):
     async def get(self, prompt_hash: str) -> str | None: ...
 
@@ -188,6 +197,9 @@ class UnitOfWork(Protocol):
 
     @property
     def push_events(self) -> PushEventRepository: ...
+
+    @property
+    def generation_events(self) -> GenerationEventRepository: ...
 
     @property
     def templates(self) -> TemplateRepository: ...

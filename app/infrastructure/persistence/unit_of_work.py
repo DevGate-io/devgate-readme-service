@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.domain.errors import PersistenceConflictError
 from app.infrastructure.persistence.repositories import (
+    SqlAlchemyGenerationEventRepository,
     SqlAlchemyGenerationRepository,
     SqlAlchemyLlmCacheRepository,
     SqlAlchemyMetricsRepository,
@@ -24,6 +25,7 @@ class SqlAlchemyUnitOfWork:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
         self.generations = SqlAlchemyGenerationRepository(session)
+        self.generation_events = SqlAlchemyGenerationEventRepository(session)
         self.settings = SqlAlchemySettingsRepository(session)
         self.push_events = SqlAlchemyPushEventRepository(session)
         self.templates = SqlAlchemyTemplateRepository(session)

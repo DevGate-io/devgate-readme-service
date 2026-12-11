@@ -10,6 +10,7 @@ from app.domain.models.generation import (
     GenerationTemplateSnapshot,
     ReadmeGeneration,
 )
+from app.domain.models.generation_event import GenerationEvent
 from app.domain.models.llm_cache import LlmCache
 from app.domain.models.provider import LlmProvider
 from app.domain.models.push_event import PushEvent, PushEventTarget
@@ -20,6 +21,7 @@ __all__ = [
     "Base",
     "GenerationCommit",
     "GenerationDocument",
+    "GenerationEvent",
     "GenerationExecution",
     "GenerationLlmSnapshot",
     "GenerationReview",

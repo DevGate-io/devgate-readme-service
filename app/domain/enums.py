@@ -7,6 +7,7 @@ type GenerationStatus = Literal["queued", "running", "succeeded", "failed", "ski
 type CommitStatus = Literal["none", "pending", "committed", "failed", "skipped"]
 type ReviewStatus = Literal["none", "pending", "approved", "rejected", "superseded"]
 type ProviderKind = Literal["ollama", "openai"]
+type GenerationEventLevel = Literal["info", "warning", "error"]
 type GenerationTrigger = Literal["push", "manual", "retry"]
 type PushTargetStatus = Literal["queued", "done", "skipped", "failed"]
 
