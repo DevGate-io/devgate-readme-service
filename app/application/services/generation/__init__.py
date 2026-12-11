@@ -6,6 +6,7 @@ from app.application.services.generation.dispatcher import GenerationDispatcher
 from app.application.services.generation.factory import GenerationFactory
 from app.application.services.generation.finalizer import DraftFinalizer
 from app.application.services.generation.followup import FollowUpScheduler
+from app.application.services.generation.journal import SqlGenerationJournal
 from app.application.services.generation.manual import ManualGenerationService
 from app.application.services.generation.order import GenerationOrder
 from app.application.services.generation.outcomes import GenerationOutcomes
@@ -44,6 +45,7 @@ __all__ = [
     "ReadmePromptBuilder",
     "ResolvedProvider",
     "ResolvedTemplate",
+    "SqlGenerationJournal",
     "StepFailed",
     "StepSkipped",
     "TemplateResolver",

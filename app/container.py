@@ -11,6 +11,7 @@ from functools import lru_cache
 from app.application.ports import (
     AuditPublisher,
     CatalogGateway,
+    GenerationJournal,
     LlmClient,
     RepositoryGateway,
     SecretCipher,
@@ -46,6 +47,7 @@ from app.application.services.generation import (
     ProviderResolver,
     ReadmeComposer,
     ReadmePromptBuilder,
+    SqlGenerationJournal,
     TemplateResolver,
 )
 from app.application.services.metrics import MetricsService
@@ -127,7 +129,12 @@ class Adapters:
 
 
 class Container:
-    def __init__(self, settings: Settings | None = None, adapters: Adapters | None = None) -> None:
+    def __init__(
+        self,
+        settings: Settings | None = None,
+        adapters: Adapters | None = None,
+        journal: GenerationJournal | None = None,
+    ) -> None:
         cfg = settings or get_settings()
         infra = adapters or Adapters.from_settings(cfg)
         self.settings = cfg
@@ -136,6 +143,7 @@ class Container:
         # ---- infrastructure derived from the adapters --------------------------------
         self.database = infra.database
         self.uow_factory = SqlAlchemyUnitOfWorkFactory(infra.database.session_factory)
+        self.journal = journal or SqlGenerationJournal(self.uow_factory)
         self.broker_probe = BrokerProbe(cfg.amqp_url)
         self.token_decoder = AccessTokenDecoder(
             JwtSecret(cfg.jwt_secret_base64, environment=cfg.environment)

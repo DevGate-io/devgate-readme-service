@@ -9,6 +9,7 @@ from app.application.ports.gateways import (
     RepositoryWriter,
     TeamDirectory,
 )
+from app.application.ports.journal import GenerationJournal
 from app.application.ports.llm import LlmClient
 from app.application.ports.locks import DistributedLock, LockManager
 from app.application.ports.persistence import (
@@ -32,6 +33,7 @@ __all__ = [
     "CatalogGateway",
     "DistributedLock",
     "GenerationEventRepository",
+    "GenerationJournal",
     "GenerationRepository",
     "LlmCacheRepository",
     "LlmClient",

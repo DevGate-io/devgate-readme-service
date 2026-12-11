@@ -2,7 +2,10 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from sqlalchemy import select
 
+from app.application.services.generation.aborts import StepFailed, StepSkipped
+from app.application.services.generation.journal import SqlGenerationJournal
 from app.domain.models import (
     GenerationCommit,
     GenerationEvent,
@@ -61,3 +64,75 @@ async def test_repository_adds_and_lists_events_in_order_with_limit(session_fact
     assert [event.code for event in events] == ["worker_started", "stage_started"]
     assert events[1].stage == "context"
     assert [event.code for event in limited] == ["worker_started"]
+
+
+@pytest.mark.asyncio
+async def test_record_persists_event_and_truncates_long_message(session_factory):
+    generation_id = await _generation(session_factory)
+    journal = SqlGenerationJournal(SqlAlchemyUnitOfWorkFactory(session_factory))
+
+    await journal.record(generation_id, "failed", level="error", message="x" * 2500)
+
+    async with session_factory() as session:
+        event = (await session.scalars(select(GenerationEvent))).one()
+    assert (event.code, event.level) == ("failed", "error")
+    assert len(event.message or "") == 2000
+
+
+@pytest.mark.asyncio
+async def test_stage_records_started_and_finished_with_duration(session_factory):
+    generation_id = await _generation(session_factory)
+    journal = SqlGenerationJournal(SqlAlchemyUnitOfWorkFactory(session_factory))
+
+    async with journal.stage(generation_id, "context"):
+        pass
+
+    async with session_factory() as session:
+        events = (await session.scalars(select(GenerationEvent))).all()
+    assert [event.code for event in events] == ["stage_started", "stage_finished"]
+    assert events[0].stage == events[1].stage == "context"
+    assert events[1].details["duration_ms"] >= 0
+
+
+@pytest.mark.asyncio
+async def test_stage_skipped_does_not_record_stage_failed(session_factory):
+    generation_id = await _generation(session_factory)
+    journal = SqlGenerationJournal(SqlAlchemyUnitOfWorkFactory(session_factory))
+
+    with pytest.raises(StepSkipped):
+        async with journal.stage(generation_id, "finalize"):
+            raise StepSkipped("superseded")
+
+    async with session_factory() as session:
+        events = (await session.scalars(select(GenerationEvent))).all()
+    assert [event.code for event in events] == ["stage_started", "stage_finished"]
+    assert events[1].details["aborted"] is True
+    assert events[1].details["reason"] == "superseded"
+    assert all(event.level != "error" for event in events)
+
+
+@pytest.mark.asyncio
+async def test_stage_failure_records_error_and_propagates(session_factory):
+    generation_id = await _generation(session_factory)
+    journal = SqlGenerationJournal(SqlAlchemyUnitOfWorkFactory(session_factory))
+
+    with pytest.raises(StepFailed):
+        async with journal.stage(generation_id, "compose"):
+            raise StepFailed("llm_failed", "ollama unreachable")
+
+    async with session_factory() as session:
+        event = (await session.scalars(select(GenerationEvent))).all()[-1]
+    assert event.code == "stage_failed"
+    assert event.level == "error"
+    assert event.message == "ollama unreachable"
+    assert event.details["error_type"] == "StepFailed"
+
+
+@pytest.mark.asyncio
+async def test_record_swallows_persistence_error():
+    class BrokenFactory:
+        def __call__(self):
+            raise RuntimeError("db down")
+
+    journal = SqlGenerationJournal(BrokenFactory())  # type: ignore[arg-type]
+    await journal.record(uuid.uuid4(), "worker_started")  # не должно бросить

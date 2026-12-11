@@ -4,6 +4,8 @@ import io
 import json
 import logging
 import os
+import time
+from contextlib import asynccontextmanager
 
 os.environ.setdefault("ENVIRONMENT", "test")
 os.environ.setdefault("README_CREDENTIALS_KEY", base64.b64encode(b"x" * 32).decode())
@@ -18,6 +20,7 @@ import pytest_asyncio
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.application.ports import AuditEvent
+from app.application.services.generation.aborts import StepSkipped
 from app.config import get_settings
 from app.container import Adapters, Container
 from app.domain.models import Base
@@ -47,6 +50,66 @@ class RecordingTaskQueue:
 
     async def enqueue_generation(self, generation_id: uuid.UUID) -> None:
         self.published.append(generation_id)
+
+
+class RecordingJournal:
+    """In-memory journal: the SQLite pool shares one connection between sessions."""
+
+    def __init__(self) -> None:
+        self.events: list[dict] = []
+
+    async def record(
+        self, generation_id, code, *, level="info", stage=None, message=None, details=None
+    ) -> None:
+        self.events.append(
+            {
+                "generation_id": generation_id,
+                "code": code,
+                "level": level,
+                "stage": stage,
+                "message": message,
+                "details": details,
+            }
+        )
+
+    @asynccontextmanager
+    async def stage(self, generation_id, stage: str):
+        await self.record(generation_id, "stage_started", stage=stage)
+        started = time.perf_counter()
+        try:
+            yield
+        except StepSkipped as exc:
+            await self.record(
+                generation_id,
+                "stage_finished",
+                stage=stage,
+                details={
+                    "duration_ms": round((time.perf_counter() - started) * 1000),
+                    "aborted": True,
+                    "reason": exc.reason,
+                },
+            )
+            raise
+        except Exception as exc:
+            await self.record(
+                generation_id,
+                "stage_failed",
+                stage=stage,
+                level="error",
+                message=str(exc),
+                details={
+                    "duration_ms": round((time.perf_counter() - started) * 1000),
+                    "error_type": type(exc).__name__,
+                },
+            )
+            raise
+        else:
+            await self.record(
+                generation_id,
+                "stage_finished",
+                stage=stage,
+                details={"duration_ms": round((time.perf_counter() - started) * 1000)},
+            )
 
 
 class StaticLlm:
@@ -137,7 +200,11 @@ def make_container(engine, audit, task_queue, llm):
             task_queue=task_queue,
             llm=llm,
         )
-        return Container(cfg, replace(adapters, **overrides) if overrides else adapters)
+        return Container(
+            cfg,
+            replace(adapters, **overrides) if overrides else adapters,
+            journal=RecordingJournal(),
+        )
 
     return _make
 
