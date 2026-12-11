@@ -45,9 +45,12 @@ def _settings(service_id: uuid.UUID):
     )
 
 
-def _commit_service(client, audit) -> CommitService:
+def _commit_service(client, audit, journal) -> CommitService:
     return CommitService(
-        client, AuditTrail(audit), CommitAuthor("DevGate", "devgate@devgate.local")
+        client,
+        AuditTrail(audit),
+        CommitAuthor("DevGate", "devgate@devgate.local"),
+        journal,
     )
 
 
@@ -83,7 +86,7 @@ async def test_no_changes_does_not_commit(container, audit):
         uow.settings.add(settings)
         uow.generations.add(generation)
         await uow.flush()
-        result = await _commit_service(fake, audit).commit(
+        result = await _commit_service(fake, audit, container.journal).commit(
             uow,
             generation,
             settings,
@@ -98,6 +101,9 @@ async def test_no_changes_does_not_commit(container, audit):
     assert generation.execution.status == "skipped"
     assert generation.commit.status == "skipped"
     assert generation.execution.skip_reason == "no_changes"
+    assert [event["code"] for event in container.journal.events] == ["commit_skipped"]
+    assert container.journal.events[0]["details"]["reason"] == "no_changes"
+    assert all(event["code"] != "failed" for event in container.journal.events)
 
 
 @pytest.mark.asyncio
@@ -119,7 +125,7 @@ async def test_commit_uses_generation_branch_and_expected_sha(container, audit):
         uow.settings.add(settings)
         uow.generations.add(generation)
         await uow.flush()
-        result = await _commit_service(fake, audit).commit(
+        result = await _commit_service(fake, audit, container.journal).commit(
             uow,
             generation,
             settings,
@@ -140,6 +146,11 @@ async def test_commit_uses_generation_branch_and_expected_sha(container, audit):
     assert generation.commit.status == "committed"
     assert generation.commit.sha == "c" * 40
     assert settings.last_commit_sha == "c" * 40
+    assert [event["code"] for event in container.journal.events] == [
+        "commit_started",
+        "committed",
+    ]
+    assert container.journal.events[1]["details"]["sha"] == "c" * 40
 
 
 @pytest.mark.asyncio
@@ -158,7 +169,7 @@ async def test_content_conflict_marks_commit_failed(container, audit):
         uow.settings.add(settings)
         uow.generations.add(generation)
         await uow.flush()
-        result = await _commit_service(fake, audit).commit(
+        result = await _commit_service(fake, audit, container.journal).commit(
             uow,
             generation,
             settings,
@@ -173,6 +184,12 @@ async def test_content_conflict_marks_commit_failed(container, audit):
     assert generation.execution.status == "failed"
     assert generation.commit.status == "failed"
     assert generation.execution.skip_reason == "content_conflict"
+    assert [event["code"] for event in container.journal.events] == [
+        "commit_started",
+        "commit_failed",
+    ]
+    assert container.journal.events[1]["details"]["reason"] == "content_conflict"
+    assert all(event["code"] != "failed" for event in container.journal.events)
 
 
 @pytest.mark.asyncio
@@ -232,7 +249,7 @@ async def _commit_with_error(container, audit, error: UpstreamError):
         uow.settings.add(settings)
         uow.generations.add(generation)
         await uow.flush()
-        result = await _commit_service(fake, audit).commit(
+        result = await _commit_service(fake, audit, container.journal).commit(
             uow,
             generation,
             settings,
@@ -290,7 +307,7 @@ async def test_commit_creates_file_when_target_is_missing(container, audit):
         uow.settings.add(settings)
         uow.generations.add(generation)
         await uow.flush()
-        result = await _commit_service(fake, audit).commit(
+        result = await _commit_service(fake, audit, container.journal).commit(
             uow,
             generation,
             settings,
@@ -321,7 +338,7 @@ async def test_unreadable_target_file_fails_without_committing(container, audit)
         uow.settings.add(settings)
         uow.generations.add(generation)
         await uow.flush()
-        result = await _commit_service(fake, audit).commit(
+        result = await _commit_service(fake, audit, container.journal).commit(
             uow,
             generation,
             settings,
@@ -334,3 +351,5 @@ async def test_unreadable_target_file_fails_without_committing(container, audit)
     assert result.outcome == "failed"
     assert result.reason == "upstream_unavailable"
     assert fake.commit_calls == []
+    assert [event["code"] for event in container.journal.events] == ["commit_failed"]
+    assert container.journal.events[0]["details"]["reason"] == "upstream_unavailable"

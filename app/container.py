@@ -180,6 +180,7 @@ class Container:
             infra.repository,
             audit,
             CommitAuthor(cfg.readme_commit_author_name, cfg.readme_commit_author_email),
+            self.journal,
         )
         self.commit_gate = CommitGate(self.commit_service, outcomes, infra.credentials)
 
@@ -202,7 +203,7 @@ class Container:
             self.uow_factory, locks, pipeline, outcomes, audit, self.journal
         )
         self.manual_generations = ManualGenerationService(
-            self.generation_factory, self.dispatcher, followups
+            self.generation_factory, self.dispatcher, followups, self.journal
         )
         self.generation_queries = GenerationQueryService()
         self.metrics_service = MetricsService()
@@ -231,7 +232,7 @@ class Container:
         )
 
         # ---- review and configuration ------------------------------------------------
-        self.review_service = ReviewService(self.commit_gate, validator, audit)
+        self.review_service = ReviewService(self.commit_gate, validator, audit, self.journal)
         self.settings_service = SettingsService(audit)
         self.template_service = TemplateService(template_engine, audit)
         self.provider_service = ProviderService(infra.cipher, infra.llm)

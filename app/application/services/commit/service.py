@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import Literal
 
-from app.application.ports import RepositoryWriter, UnitOfWork
+from app.application.ports import GenerationJournal, RepositoryWriter, UnitOfWork
 from app.application.services.audit_trail import AuditTrail
 from app.domain.errors import UpstreamError
 from app.domain.models import ReadmeGeneration, ReadmeSettings
@@ -32,11 +32,16 @@ class CommitService:
     """
 
     def __init__(
-        self, repository: RepositoryWriter, audit: AuditTrail, author: CommitAuthor
+        self,
+        repository: RepositoryWriter,
+        audit: AuditTrail,
+        author: CommitAuthor,
+        journal: GenerationJournal,
     ) -> None:
         self._repository = repository
         self._audit = audit
         self._author = author
+        self._journal = journal
 
     async def commit(
         self,
@@ -50,16 +55,24 @@ class CommitService:
     ) -> CommitResult:
         integration_id, repo = settings.integration_id, settings.repo_full_name
         if integration_id is None or not repo:
-            return self._failed(
+            return await self._failed(
                 generation, "settings_incomplete", "readme settings have no repository target"
             )
         document = generation.document
         if document is None or not document.content:
-            return self._failed(generation, "no_content", "generation has no content")
+            return await self._failed(generation, "no_content", "generation has no content")
         content = document.content
 
         if await uow.generations.newer_exists(generation):
             generation.skip("superseded")
+            await self._journal.record(
+                generation.id,
+                "commit_skipped",
+                level="warning",
+                stage="commit",
+                message="superseded",
+                details={"reason": "superseded"},
+            )
             return CommitResult(outcome="no_changes", reason="superseded")
 
         try:
@@ -72,16 +85,27 @@ class CommitService:
                 allow_not_found=True,
             )
         except UpstreamError as exc:
-            return self._failed(
+            return await self._failed(
                 generation, "upstream_unavailable", f"cannot read target file: {exc.detail}"
             )
 
         if isinstance(current, dict) and current.get("content") == content:
             generation.skip("no_changes")
+            await self._journal.record(
+                generation.id,
+                "commit_skipped",
+                level="warning",
+                stage="commit",
+                message="no_changes",
+                details={"reason": "no_changes"},
+            )
             return CommitResult(outcome="no_changes", reason="no_changes")
 
         message = settings.commit_message_for(generation)
         generation.begin_commit(message)
+        await self._journal.record(
+            generation.id, "commit_started", stage="commit", details={"branch": generation.branch}
+        )
         try:
             response = await self._repository.commit_file(
                 integration_id,
@@ -97,7 +121,7 @@ class CommitService:
             )
         except UpstreamError as exc:
             reason = self._failure_reason(exc)
-            result = self._failed(generation, reason, f"commit failed: {exc.detail}")
+            result = await self._failed(generation, reason, f"commit failed: {exc.detail}")
             await self._audit.commit_failed(
                 generation, actor_id=actor_id, target_label=target_label, reason=reason
             )
@@ -109,11 +133,24 @@ class CommitService:
         )
         settings.record_commit(commit_sha, generation.id)
         await self._audit.committed(generation, actor_id=actor_id, target_label=target_label)
+        await self._journal.record(
+            generation.id,
+            "committed",
+            stage="commit",
+            details={"sha": commit_sha, "url": generation.commit.url},
+        )
         return CommitResult(outcome="committed")
 
-    @staticmethod
-    def _failed(generation: ReadmeGeneration, reason: str, error: str) -> CommitResult:
+    async def _failed(self, generation: ReadmeGeneration, reason: str, error: str) -> CommitResult:
         generation.mark_commit_failed(reason, error)
+        await self._journal.record(
+            generation.id,
+            "commit_failed",
+            level="error",
+            stage="commit",
+            message=error,
+            details={"reason": reason},
+        )
         return CommitResult(outcome="failed", error=error, reason=reason)
 
     @staticmethod

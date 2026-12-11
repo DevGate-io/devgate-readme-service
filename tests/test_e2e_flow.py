@@ -264,6 +264,11 @@ async def test_push_to_commit_with_human_review(
     assert "возвраты" in response.json()["content"]
     assert github.commits == []
 
+    events = [event for event in e2e.journal.events if event["generation_id"] == generation_id]
+    edited_event = next(event for event in events if event["code"] == "content_edited")
+    assert edited_event["details"]["actor"]
+    assert "commit_started" not in [event["code"] for event in events]
+
     # 4. approve -> README lands in the repository
     response = await api.post(
         f"/readme/generations/{generation_id}/approve", json={"comment": "ok"}
@@ -274,8 +279,17 @@ async def test_push_to_commit_with_human_review(
     assert body["commitStatus"] == "committed"
     assert body["status"] == "succeeded"
 
+    events = [event for event in e2e.journal.events if event["generation_id"] == generation_id]
+    codes = [event["code"] for event in events]
+    for code in ("review_approved", "commit_started", "committed"):
+        assert code in codes
+
     assert len(github.commits) == 1
     commit = github.commits[0]
+    assert (
+        next(event for event in events if event["code"] == "committed")["details"]["sha"]
+        == commit["sha"]
+    )
     assert github.files["README.md"].startswith("# Payments API")
     assert "возвраты" in github.files["README.md"]
     assert "[devgate-readme]" in commit["message"]
@@ -352,6 +366,14 @@ async def test_approve_of_unchanged_readme_is_skipped_no_changes(
     assert body["skipReason"] == "no_changes"
     assert github.commits == []
 
+    events = [event for event in e2e.journal.events if event["generation_id"] == published[0]]
+    codes = [event["code"] for event in events]
+    assert "commit_skipped" in codes
+    assert next(event for event in events if event["code"] == "commit_skipped")["details"] == {
+        "reason": "no_changes"
+    }
+    assert "failed" not in codes
+
 
 @pytest.mark.asyncio
 async def test_readme_changed_during_review_is_not_overwritten(
@@ -378,6 +400,15 @@ async def test_readme_changed_during_review_is_not_overwritten(
     assert detail["status"] == "failed"
     assert detail["skipReason"] == "content_conflict"
     assert detail["content"], "the reviewed text must survive a failed commit"
+
+    events = [event for event in e2e.journal.events if event["generation_id"] == published[0]]
+    codes = [event["code"] for event in events]
+    assert "commit_started" in codes
+    assert "commit_failed" in codes
+    assert next(event for event in events if event["code"] == "commit_failed")["details"] == {
+        "reason": "content_conflict"
+    }
+    assert "failed" not in codes
 
 
 @pytest.mark.asyncio
@@ -450,6 +481,8 @@ async def test_rejected_draft_never_reaches_the_repository(
 
     assert github.commits == []
     assert (await api.get(f"/readme/services/{SERVICE_ID}/readme")).status_code == 404
+    events = [event for event in e2e.journal.events if event["generation_id"] == published[0]]
+    assert [event["code"] for event in events].count("review_rejected") == 1
 
 
 @pytest.mark.asyncio
@@ -579,3 +612,8 @@ async def test_cancel_push_prevents_legacy_commit(
     assert github.commits == []
     target = (await api.get("/readme/push-events")).json()[0]["targets"][0]
     assert (target["status"], target["reason"]) == ("skipped", "cancelled")
+    assert any(
+        event["code"] == "cancelled"
+        for event in e2e.journal.events
+        if event["generation_id"] == generation_id
+    )

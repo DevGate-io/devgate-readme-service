@@ -5,7 +5,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 
 from app.application.dto.generations import GenerationRequest
-from app.application.ports import UnitOfWork
+from app.application.ports import GenerationJournal, UnitOfWork
 from app.application.services.generation.dispatcher import GenerationDispatcher
 from app.application.services.generation.factory import GenerationFactory
 from app.application.services.generation.followup import FollowUpScheduler
@@ -28,10 +28,12 @@ class ManualGenerationService:
         factory: GenerationFactory,
         dispatcher: GenerationDispatcher,
         followups: FollowUpScheduler,
+        journal: GenerationJournal,
     ) -> None:
         self._followups = followups
         self._factory = factory
         self._dispatcher = dispatcher
+        self._journal = journal
 
     async def start(
         self,
@@ -94,6 +96,7 @@ class ManualGenerationService:
         if target is not None:
             target.sync_with(generation)
         await uow.commit()
+        await self._journal.record(generation.id, "cancelled", level="warning")
         if generation.is_push_triggered:
             settings = await uow.settings.get_by_service(generation.service_id)
             if settings is not None:

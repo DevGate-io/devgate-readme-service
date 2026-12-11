@@ -4,7 +4,7 @@ import uuid
 
 from app.application.dto.generations import GenerationResponse, ReviewContentUpdate
 from app.application.mappers import generation_response
-from app.application.ports import UnitOfWork
+from app.application.ports import GenerationJournal, UnitOfWork
 from app.application.services.audit_trail import AuditTrail
 from app.application.services.commit.gate import CommitGate
 from app.domain.content import MarkdownValidator
@@ -26,11 +26,16 @@ class ReviewService:
     """
 
     def __init__(
-        self, commit_gate: CommitGate, validator: MarkdownValidator, audit: AuditTrail
+        self,
+        commit_gate: CommitGate,
+        validator: MarkdownValidator,
+        audit: AuditTrail,
+        journal: GenerationJournal,
     ) -> None:
         self._commit_gate = commit_gate
         self._validator = validator
         self._audit = audit
+        self._journal = journal
 
     async def update_content(
         self,
@@ -59,6 +64,7 @@ class ReviewService:
         await uow.commit()
         await uow.refresh(generation)
         await self._audit.review_edited(generation, actor=actor)
+        await self._journal.record(generation.id, "content_edited", details={"actor": actor})
         return generation_response(generation)
 
     async def approve(
@@ -74,6 +80,7 @@ class ReviewService:
 
         await uow.refresh(generation)
         await self._audit.review_approved(generation, actor=actor)
+        await self._journal.record(generation.id, "review_approved", details={"actor": actor})
         return generation_response(generation)
 
     async def reject(
@@ -84,6 +91,12 @@ class ReviewService:
         await uow.commit()
         await uow.refresh(generation)
         await self._audit.review_rejected(generation, actor=actor)
+        await self._journal.record(
+            generation.id,
+            "review_rejected",
+            level="warning",
+            details={"actor": actor},
+        )
         return generation_response(generation)
 
     @staticmethod
