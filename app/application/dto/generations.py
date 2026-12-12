@@ -7,6 +7,7 @@ from typing import Any
 from pydantic import Field, field_validator
 
 from app.application.dto.common import ApiModel
+from app.application.dto.providers import ModelId
 from app.domain.enums import (
     CommitStatus,
     GenerationEventLevel,
@@ -20,6 +21,7 @@ class GenerationRequest(ApiModel):
     branch: str | None = None
     template_id: uuid.UUID | None = None
     provider_id: uuid.UUID | None = None
+    model: ModelId | None = None
     commit: bool = False
     force: bool = False
 

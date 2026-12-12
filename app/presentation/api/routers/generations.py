@@ -48,12 +48,13 @@ async def list_generations_endpoint(
     service_id: str,
     uow: UnitOfWorkDep,
     _user: AuthDep,
+    response: Response,
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ) -> list[GenerationSummary]:
-    return await queries.list_generations(
-        uow, parse_uuid(service_id, "serviceId"), limit=limit, offset=offset
-    )
+    parsed_id = parse_uuid(service_id, "serviceId")
+    response.headers["X-Total-Count"] = str(await queries.count_generations(uow, parsed_id))
+    return await queries.list_generations(uow, parsed_id, limit=limit, offset=offset)
 
 
 @router.get("/generations/{generation_id}", response_model=GenerationResponse)

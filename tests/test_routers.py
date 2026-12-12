@@ -102,6 +102,36 @@ async def test_generation_list_detail_and_diff(api_client, session_factory):
 
 
 @pytest.mark.asyncio
+async def test_generation_list_pagination_and_total_header(api_client, session_factory):
+    service_id = uuid.uuid4()
+    async with session_factory() as session:
+        for version in (1, 2, 3):
+            session.add(
+                ReadmeGeneration(
+                    service_id=service_id,
+                    branch="main",
+                    version=version,
+                    execution=GenerationExecution(status="succeeded", trigger="manual"),
+                    review=GenerationReview(status="approved"),
+                    commit=GenerationCommit(status="committed", sha=f"{version}" * 40),
+                    created_by="admin",
+                )
+            )
+        await session.commit()
+
+    response = await api_client.get(
+        f"/readme/services/{service_id}/generations", params={"limit": 2, "offset": 1}
+    )
+    assert response.status_code == 200, response.text
+    assert response.headers["X-Total-Count"] == "3"
+    assert len(response.json()) == 2
+
+    response = await api_client.get(f"/readme/services/{uuid.uuid4()}/generations")
+    assert response.status_code == 200
+    assert response.headers["X-Total-Count"] == "0"
+
+
+@pytest.mark.asyncio
 async def test_invalid_uuid_returns_400(api_client):
     response = await api_client.get("/readme/generations/not-a-uuid")
     assert response.status_code == 400
@@ -281,3 +311,107 @@ async def test_member_can_cancel_own_active_generation_only(api_client, session_
         assert (await api_client.post(f"{url}/cancel")).status_code == expected
         result = await api_client.get(url)
         assert result.json()["status"] == ("cancelled" if expected == 204 else status)
+
+
+@pytest.mark.asyncio
+async def test_provider_keeps_available_models(api_client):
+    response = await api_client.post(
+        "/readme/llm/providers",
+        json={
+            "name": "Multiple models",
+            "kind": "openai",
+            "baseUrl": "https://example.com/v1",
+            "model": "default",
+            "models": ["alternative", "alternative"],
+        },
+    )
+    assert response.status_code == 201
+    assert response.json()["models"] == ["default", "alternative"]
+
+
+@pytest.mark.asyncio
+async def test_catalog_uses_stored_key_only_for_matching_base_url(api_client, llm, monkeypatch):
+    received = []
+
+    async def list_models(config):
+        received.append(config.api_key)
+        return ["model-a"]
+
+    monkeypatch.setattr(llm, "list_models", list_models, raising=False)
+    created = await api_client.post(
+        "/readme/llm/providers",
+        json={
+            "name": "Catalog provider",
+            "kind": "openai",
+            "baseUrl": "https://provider.test/v1",
+            "model": "model-a",
+            "apiKey": "stored-key",
+        },
+    )
+    assert created.status_code == 201
+    assert created.json()["models"] == ["model-a"]
+    endpoint = "/readme/llm/providers/discover-models"
+    body = {"providerId": created.json()["id"], "kind": "openai"}
+    for url in ("https://provider.test/v1/", "https://other.test/v1"):
+        response = await api_client.post(endpoint, json=body | {"baseUrl": url})
+        assert response.status_code == 200
+        assert response.json() == ["model-a"]
+    assert received == ["stored-key", None]
+
+
+@pytest.mark.asyncio
+async def test_custom_key_header_round_trip(api_client, llm, monkeypatch):
+    received = []
+
+    async def list_models(config):
+        received.append((config.api_key_header, config.api_key))
+        return ["model-a"]
+
+    monkeypatch.setattr(llm, "list_models", list_models, raising=False)
+    base = "/readme/llm/providers"
+    payload = {
+        "name": "Custom auth",
+        "kind": "ollama",
+        "baseUrl": "https://provider.test",
+        "model": "model-a",
+        "apiKey": "stored-key",
+    }
+    for invalid in ("Host", "x key", "x-key\r\nAuthorization"):
+        response = await api_client.post(base, json=payload | {"apiKeyHeader": invalid})
+        assert response.status_code == 422
+
+    response = await api_client.post(base, json=payload | {"apiKeyHeader": "X-API-Key"})
+    assert response.status_code == 201
+    assert response.json()["apiKeyHeader"] == "X-API-Key"
+    assert "stored-key" not in response.text
+    provider_id = response.json()["id"]
+
+    discovery = {"providerId": provider_id, "kind": "ollama", "baseUrl": payload["baseUrl"]}
+    assert (await api_client.post(f"{base}/discover-models", json=discovery)).json() == ["model-a"]
+    assert received == [("X-API-Key", "stored-key")]
+
+    changed = await api_client.patch(f"{base}/{provider_id}", json={"apiKeyHeader": None})
+    assert changed.status_code == 200
+    assert changed.json()["apiKeyHeader"] is None
+    assert changed.json()["hasApiKey"]
+
+
+@pytest.mark.asyncio
+async def test_provider_accepts_anthropic_and_validates_chat_path(api_client):
+    url = "/readme/llm/providers"
+    body = {
+        "name": "Claude",
+        "kind": "anthropic",
+        "baseUrl": "https://provider.test/proxy",
+        "model": "claude",
+        "chatPath": "/v1/messages",
+    }
+    result = await api_client.post(url, json=body)
+    assert result.status_code == 201
+    provider_url = f"{url}/{result.json()['id']}"
+    assert (await api_client.get(provider_url)).json()["chatPath"] == "/v1/messages"
+    for invalid in ("https://other.test/x", "//other.test/x", "/../x", "/messages?q=1"):
+        result = await api_client.patch(provider_url, json={"chatPath": invalid})
+        assert result.status_code == 422
+    result = await api_client.patch(provider_url, json={"chatPath": None})
+    assert result.status_code == 200 and result.json()["chatPath"] is None

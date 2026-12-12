@@ -7,7 +7,7 @@ from pydantic import Field, field_validator, model_validator
 
 from app.application.dto.common import ApiModel
 from app.application.dto.generations import GenerationSummary
-from app.application.dto.providers import ProviderSummary
+from app.application.dto.providers import ModelId, ProviderSummary
 from app.application.dto.templates import TemplateSummary
 from app.domain.enums import CommitMode, TriggerMode
 from app.domain.values import (
@@ -33,6 +33,7 @@ class SettingsUpsert(ApiModel):
     cooldown_seconds: int = Field(default=120, ge=0, le=86_400)
     template_id: uuid.UUID | None = None
     provider_id: uuid.UUID | None = None
+    model: ModelId | None = None
 
     @field_validator("repo_full_name")
     @classmethod
@@ -77,6 +78,7 @@ class SettingsResponse(ApiModel):
     trigger_mode: TriggerMode
     cooldown_seconds: int
     template: TemplateSummary | None = None
+    model: ModelId | None = None
     provider: ProviderSummary | None = None
     last_generation: GenerationSummary | None = None
     last_generated_at: datetime | None = None

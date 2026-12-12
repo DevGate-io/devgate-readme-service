@@ -4,6 +4,7 @@ import uuid
 
 from app.application.dto.providers import (
     ProviderCreate,
+    ProviderDiscovery,
     ProviderResponse,
     ProviderTestResponse,
     ProviderUpdate,
@@ -14,10 +15,12 @@ from app.domain.errors import (
     BadRequestError,
     CryptoNotConfigured,
     DuplicateEntityError,
+    LlmError,
     NotFoundError,
 )
 from app.domain.models import LlmProvider
 from app.domain.secrets import mask_secret
+from app.domain.value_objects import LlmConfig
 
 
 class ProviderService:
@@ -46,7 +49,10 @@ class ProviderService:
             kind=body.kind,
             base_url=body.base_url.rstrip("/"),
             model=body.model,
+            models=self._additional_models(body.models, body.model),
             api_key_encrypted=encrypted,
+            api_key_header=body.api_key_header,
+            chat_path=body.chat_path,
             is_default=body.is_default,
             is_active=True,
         )
@@ -74,6 +80,11 @@ class ProviderService:
         if values.get("is_default") is True and not row.is_default:
             await uow.providers.clear_default()
 
+        model = body.model or row.model
+        if body.model is None:
+            values.pop("model", None)
+        if "models" in values:
+            values["models"] = self._additional_models(body.models, model)
         row.update(values)
         await uow.commit()
         await uow.refresh(row)
@@ -83,6 +94,36 @@ class ProviderService:
         row = await self._get_row(uow, provider_id, include_inactive=True)
         row.deactivate()
         await uow.commit()
+
+    async def discover_models(self, uow: UnitOfWork, body: ProviderDiscovery) -> list[str]:
+        api_key = body.api_key
+        header = body.api_key_header
+        if body.provider_id:
+            row = await self._get_row(uow, body.provider_id, include_inactive=True)
+            if row.kind == body.kind and row.base_url.rstrip("/") == body.base_url:
+                if "api_key_header" not in body.model_fields_set:
+                    header = row.api_key_header
+                if not api_key and not body.clear_api_key and (body.kind != "ollama" or header):
+                    try:
+                        api_key = self._decrypt(row)
+                    except CryptoNotConfigured as exc:
+                        raise BadRequestError(str(exc)) from exc
+
+        config = LlmConfig(
+            kind=body.kind,
+            base_url=body.base_url,
+            model="",
+            api_key=api_key,
+            api_key_header=header,
+        )
+        try:
+            return await self._llm.list_models(config)
+        except LlmError as exc:
+            raise BadRequestError(str(exc)) from exc
+
+    @staticmethod
+    def _additional_models(models: list[str], model: str) -> list[str]:
+        return [item for item in dict.fromkeys(models) if item != model]
 
     async def check_connection(
         self, uow: UnitOfWork, provider_id: uuid.UUID

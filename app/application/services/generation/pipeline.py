@@ -194,7 +194,7 @@ class GenerationPipeline:
                 uow, settings, generation.requested_template_id
             )
             provider = await self._providers.resolve(
-                uow, settings, generation.requested_provider_id
+                uow, settings, generation.requested_provider_id, generation.requested_model
             )
         except GenerationError as exc:
             raise StepFailed(exc.code, str(exc)) from exc

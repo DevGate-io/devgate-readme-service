@@ -17,6 +17,12 @@ class LlmGateway:
             raise LlmError(f"Unsupported LLM provider kind: {config.kind}")
         return await adapter.chat(config, system, user)
 
+    async def list_models(self, config: LlmConfig) -> list[str]:
+        adapter = self._adapters.get(config.kind)
+        if adapter is None:
+            raise LlmError(f"Unsupported LLM provider kind: {config.kind}")
+        return await adapter.list_models(config)
+
     async def ping(self, config: LlmConfig) -> tuple[bool, str | None]:
         adapter = self._adapters.get(config.kind)
         if adapter is None:

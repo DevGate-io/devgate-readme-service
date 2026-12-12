@@ -68,6 +68,7 @@ from app.domain.content import MarkdownLimits, MarkdownValidator
 from app.domain.templates import ReadmeTemplateEngine
 from app.infrastructure.clients import CatalogClient, IntegrationClient, UserClient
 from app.infrastructure.llm import (
+    AnthropicAdapter,
     LlmGateway,
     LlmHttpOptions,
     OllamaAdapter,
@@ -116,7 +117,13 @@ class Adapters:
         return cls(
             database=Database.from_dsn(cfg.postgres_dsn),
             audit=RabbitAuditPublisher(cfg.amqp_url),
-            llm=LlmGateway([OllamaAdapter(llm_options), OpenAiCompatibleAdapter(llm_options)]),
+            llm=LlmGateway(
+                [
+                    OllamaAdapter(llm_options),
+                    OpenAiCompatibleAdapter(llm_options),
+                    AnthropicAdapter(llm_options),
+                ]
+            ),
             task_queue=CeleryTaskQueue(),
             catalog=CatalogClient(cfg.catalog_service_url, timeout_s=cfg.upstream_timeout_s),
             repository=IntegrationClient(

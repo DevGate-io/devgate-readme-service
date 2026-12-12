@@ -9,3 +9,5 @@ class LlmConfig:
     api_key: str | None = None
     provider_id: str | None = None
     provider_name: str | None = None
+    api_key_header: str | None = None
+    chat_path: str | None = None

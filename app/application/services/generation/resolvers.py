@@ -117,12 +117,22 @@ class ProviderResolver:
         self._defaults = defaults
 
     async def resolve(
-        self, uow: UnitOfWork, settings: ReadmeSettings, requested_id: uuid.UUID | None = None
+        self,
+        uow: UnitOfWork,
+        settings: ReadmeSettings,
+        requested_id: uuid.UUID | None = None,
+        requested_model: str | None = None,
     ) -> ResolvedProvider:
         row, source = await self._find_row(uow, settings, requested_id)
+        if requested_model is not None and (
+            row is None or requested_model not in row.available_models
+        ):
+            raise GenerationError(
+                "model_not_configured", "Model is not saved for the selected provider"
+            )
         if row is not None:
             return ResolvedProvider(
-                config=row.llm_config(self._api_key(row)),
+                config=row.llm_config(self._api_key(row), requested_model),
                 provider_id=row.id,
                 provider_name=row.name,
                 source=source,

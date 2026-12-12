@@ -37,28 +37,93 @@ class HttpLlmAdapter(ABC):
     @abstractmethod
     async def ping(self, config: LlmConfig) -> tuple[bool, str | None]: ...
 
+    @abstractmethod
+    async def list_models(self, config: LlmConfig) -> list[str]: ...
+
+    @staticmethod
+    def _chat_url(config: LlmConfig, default_url: str) -> str:
+        if config.chat_path is None:
+            return default_url
+        try:
+            base = httpx.URL(config.base_url)
+        except httpx.InvalidURL as exc:
+            raise LlmError("Invalid LLM base URL") from exc
+        if (
+            base.scheme not in ("http", "https")
+            or not base.host
+            or base.userinfo
+            or base.query
+            or base.fragment
+        ):
+            raise LlmError(
+                "A custom chat path requires an HTTP(S) base URL without credentials or query"
+            )
+        path = base.raw_path.rstrip(b"/") + config.chat_path.encode("ascii")
+        return str(base.copy_with(raw_path=path))
+
+    @staticmethod
+    def _url(config: LlmConfig, endpoint: str) -> str:
+        base = config.base_url.rstrip("/")
+        return f"{base}/{endpoint}" if base.endswith("/v1") else f"{base}/v1/{endpoint}"
+
+    @staticmethod
+    def _auth_headers(config: LlmConfig) -> dict[str, str]:
+        if not config.api_key:
+            return {}
+        if config.api_key_header:
+            return {config.api_key_header: config.api_key}
+        if config.kind == "openai":
+            return {"Authorization": f"Bearer {config.api_key}"}
+        return {}
+
+    @staticmethod
+    def _redact(value: str, config: LlmConfig) -> str:
+        return value.replace(config.api_key, "[redacted]") if config.api_key else value
+
+    async def _list_model_ids(
+        self, url: str, config: LlmConfig, *, collection: str, field: str
+    ) -> list[str]:
+        try:
+            async with httpx.AsyncClient(timeout=self._options.ping_timeout_s) as client:
+                response = await client.get(url, headers=self._auth_headers(config))
+                response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            raise LlmError(f"Model catalog returned HTTP {exc.response.status_code}") from exc
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
+            raise LlmError("Could not reach the model catalog") from exc
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise LlmError("Model catalog returned invalid JSON") from exc
+        entries = data.get(collection) if isinstance(data, dict) else None
+        if not isinstance(entries, list):
+            raise LlmError("Model catalog returned an unexpected response")
+        ids: set[str] = set()
+        for entry in entries:
+            value = entry.get(field) if isinstance(entry, dict) else None
+            if isinstance(value, str) and 0 < len(value.strip()) <= 128:
+                ids.add(value.strip())
+        return sorted(ids)
+
     @staticmethod
     def _messages(system: str, user: str) -> list[dict[str, str]]:
         return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
-    async def _get_ok(
-        self, url: str, headers: dict[str, str] | None = None
-    ) -> tuple[bool, str | None]:
+    async def _get_ok(self, url: str, config: LlmConfig) -> tuple[bool, str | None]:
         try:
             async with httpx.AsyncClient(timeout=self._options.ping_timeout_s) as client:
-                response = await client.get(url, headers=headers or {})
+                response = await client.get(url, headers=self._auth_headers(config))
         except httpx.HTTPError as exc:
-            return False, str(exc)
+            return False, self._redact(str(exc), config)
         if response.status_code >= 400:
-            return False, f"HTTP {response.status_code}: {response.text[:200]}"
+            detail = self._redact(response.text, config)[:200]
+            return False, f"HTTP {response.status_code}: {detail}"
         return True, None
 
     async def _post_json(
-        self, url: str, body: dict[str, Any], *, api_key: str | None
+        self, url: str, body: dict[str, Any], config: LlmConfig
     ) -> dict[str, Any]:
-        headers = {"Content-Type": "application/json"}
-        if api_key:
-            headers["Authorization"] = f"Bearer {api_key}"
+        headers = {"Content-Type": "application/json", **self._auth_headers(config)}
 
         last_error: Exception | None = None
         for attempt in range(2):
@@ -74,7 +139,8 @@ class HttpLlmAdapter(ABC):
                 last_error = exc
                 if attempt == 0:
                     continue
-                raise LlmError(f"{self.kind} request failed: {exc}", retryable=True) from exc
+                detail = self._redact(str(exc), config)
+                raise LlmError(f"{self.kind} request failed: {detail}", retryable=True) from None
 
             if response.status_code in (401, 403):
                 raise LlmError(
@@ -89,9 +155,8 @@ class HttpLlmAdapter(ABC):
                     continue
                 raise LlmError(f"{self.kind} returned HTTP {response.status_code}", retryable=True)
             if response.status_code >= 400:
-                raise LlmError(
-                    f"{self.kind} returned HTTP {response.status_code}: {response.text[:300]}"
-                )
+                detail = self._redact(response.text, config)[:300]
+                raise LlmError(f"{self.kind} returned HTTP {response.status_code}: {detail}")
 
             try:
                 data = response.json()
@@ -101,7 +166,8 @@ class HttpLlmAdapter(ABC):
                 raise LlmError(f"{self.kind} returned an unexpected payload")
             return data
 
-        raise LlmError(f"{self.kind} request failed: {last_error}", retryable=True)
+        detail = self._redact(str(last_error), config)
+        raise LlmError(f"{self.kind} request failed: {detail}", retryable=True)
 
     @staticmethod
     def _retry_after(response: httpx.Response) -> float:

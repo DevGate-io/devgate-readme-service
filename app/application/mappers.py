@@ -66,6 +66,7 @@ def provider_summary(row: LlmProvider | None) -> ProviderSummary | None:
         name=row.name,
         kind=row.kind,
         model=row.model,
+        models=row.available_models,
         is_default=row.is_default,
         has_api_key=bool(row.api_key_encrypted),
     )
@@ -78,7 +79,10 @@ def provider_response(row: LlmProvider, *, api_key_masked: str | None) -> Provid
         kind=row.kind,
         base_url=row.base_url,
         model=row.model,
+        models=row.available_models,
         api_key_masked=api_key_masked,
+        api_key_header=row.api_key_header,
+        chat_path=row.chat_path,
         is_default=row.is_default,
         is_active=row.is_active,
         has_api_key=bool(row.api_key_encrypted),
@@ -190,6 +194,7 @@ def settings_response(
         cooldown_seconds=row.cooldown_seconds,
         template=template_summary(template),
         provider=provider_summary(provider),
+        model=row.model,
         last_generation=generation_summary(last_generation) if last_generation else None,
         last_generated_at=row.last_generated_at,
     )

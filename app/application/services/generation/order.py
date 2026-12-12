@@ -16,6 +16,7 @@ class GenerationOrder:
     commit_requested: bool = False
     template_id: uuid.UUID | None = None
     provider_id: uuid.UUID | None = None
+    model: str | None = None
     branch: str | None = None
 
     @classmethod
@@ -26,6 +27,7 @@ class GenerationOrder:
         commit: bool = False,
         template_id: uuid.UUID | None = None,
         provider_id: uuid.UUID | None = None,
+        model: str | None = None,
         branch: str | None = None,
     ) -> "GenerationOrder":
         return cls(
@@ -35,6 +37,7 @@ class GenerationOrder:
             commit_requested=commit,
             template_id=template_id,
             provider_id=provider_id,
+            model=model,
             branch=branch,
         )
 
@@ -62,5 +65,6 @@ class GenerationOrder:
             commit_requested=generation.commit.requested,
             template_id=generation.requested_template_id,
             provider_id=generation.requested_provider_id,
+            model=generation.requested_model,
             branch=generation.branch,
         )

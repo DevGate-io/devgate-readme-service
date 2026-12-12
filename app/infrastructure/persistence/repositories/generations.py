@@ -144,6 +144,14 @@ class SqlAlchemyGenerationRepository:
             )
         ).all()
 
+    async def count_for_service(self, service_id: uuid.UUID) -> int:
+        count = await self._session.scalar(
+            select(func.count(ReadmeGeneration.id)).where(
+                ReadmeGeneration.service_id == service_id
+            )
+        )
+        return int(count or 0)
+
     async def has_active(self, service_id: uuid.UUID, branch: str) -> bool:
         found = await self._session.scalar(
             select(ReadmeGeneration.id)

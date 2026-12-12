@@ -5,7 +5,12 @@ import pytest
 
 from app.domain.errors import LlmError
 from app.domain.value_objects import LlmConfig
-from app.infrastructure.llm import LlmHttpOptions, OllamaAdapter, OpenAiCompatibleAdapter
+from app.infrastructure.llm import (
+    AnthropicAdapter,
+    LlmHttpOptions,
+    OllamaAdapter,
+    OpenAiCompatibleAdapter,
+)
 
 OLLAMA = LlmConfig(kind="ollama", base_url="http://ollama:11434", model="qwen")
 OPENAI = LlmConfig(kind="openai", base_url="https://api.example.com", model="gpt", api_key="sk-1")
@@ -307,3 +312,165 @@ async def test_unparseable_success_body_is_an_error(mock_http, response, message
 
     with pytest.raises(LlmError, match=message):
         await OllamaAdapter(LlmHttpOptions()).chat(OLLAMA, "s", "u")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("adapter_type", "kind", "base_url", "path", "payload", "authorization"),
+    [
+        (
+            OpenAiCompatibleAdapter,
+            "openai",
+            "https://provider.test/inference",
+            "/inference/v1/models",
+            {"data": [{"id": "second"}, {"id": "first"}, {"id": "first"}]},
+            "Bearer api-key",
+        ),
+        (
+            OllamaAdapter,
+            "ollama",
+            "http://ollama.test:11434/v1",
+            "/api/tags",
+            {"models": [{"name": "second"}, {"name": "first"}]},
+            None,
+        ),
+    ],
+)
+async def test_list_models(mock_http, adapter_type, kind, base_url, path, payload, authorization):
+    def handler(request):
+        assert request.method == "GET"
+        assert request.url.path == path
+        assert request.headers.get("authorization") == authorization
+        return httpx.Response(200, json=payload)
+
+    mock_http(handler)
+    config = LlmConfig(kind=kind, base_url=base_url, model="", api_key="api-key")
+    assert await adapter_type(LlmHttpOptions()).list_models(config) == ["first", "second"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("adapter_type", "kind", "model_payload", "chat_reply"),
+    [
+        (OpenAiCompatibleAdapter, "openai", {"data": [{"id": "m"}]}, _openai_ok),
+        (OllamaAdapter, "ollama", {"models": [{"name": "m"}]}, _ollama_ok),
+    ],
+)
+async def test_custom_key_header_used_for_all_requests(
+    mock_http, adapter_type, kind, model_payload, chat_reply
+):
+    calls = []
+
+    def handler(request):
+        calls.append(request.method)
+        assert request.headers["x-api-key"] == "raw-key"
+        assert "authorization" not in request.headers
+        if request.method == "POST":
+            assert request.headers["content-type"] == "application/json"
+            return chat_reply()
+        return httpx.Response(200, json=model_payload)
+
+    mock_http(handler)
+    config = LlmConfig(
+        kind=kind,
+        base_url="https://provider.test",
+        model="m",
+        api_key="raw-key",
+        api_key_header="X-API-Key",
+    )
+    adapter = adapter_type(LlmHttpOptions())
+    assert await adapter.list_models(config) == ["m"]
+    assert await adapter.ping(config) == (True, None)
+    assert await adapter.chat(config, "system", "user") == "# Title"
+    assert calls == ["GET", "GET", "POST"]
+
+
+@pytest.mark.asyncio
+async def test_openai_uses_custom_chat_path_with_base_prefix(mock_http):
+    def handler(request):
+        assert request.url.path == "/proxy/custom/completions"
+        return _openai_ok()
+
+    mock_http(handler)
+    config = LlmConfig(
+        kind="openai",
+        base_url="https://provider.test/proxy",
+        model="m",
+        chat_path="/custom/completions",
+    )
+    assert (
+        await OpenAiCompatibleAdapter(LlmHttpOptions()).chat(config, "rules", "hello") == "# Title"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("base_url", "chat_path", "expected_path"),
+    [
+        ("https://provider.test/proxy/anthropic", None, "/proxy/anthropic/v1/messages"),
+        ("https://provider.test/proxy/anthropic/v1/", None, "/proxy/anthropic/v1/messages"),
+        (
+            "https://provider.test/proxy/anthropic",
+            "/custom/messages",
+            "/proxy/anthropic/custom/messages",
+        ),
+    ],
+)
+async def test_anthropic_messages_uses_native_format(
+    mock_http, base_url, chat_path, expected_path
+):
+    def handler(request):
+        assert request.url.path == expected_path
+        assert request.headers["x-api-key"] == "test-key"
+        assert request.headers["anthropic-version"] == "2023-06-01"
+        assert "authorization" not in request.headers
+        assert json.loads(request.content) == {
+            "model": "claude",
+            "system": "rules",
+            "max_tokens": 1024,
+            "messages": [{"role": "user", "content": "hello"}],
+            "stream": False,
+        }
+        return httpx.Response(
+            200,
+            json={
+                "content": [
+                    {"type": "thinking", "thinking": "ignored"},
+                    {"type": "text", "text": "# Title"},
+                    {"type": "text", "text": "Text"},
+                ]
+            },
+        )
+
+    mock_http(handler)
+    config = LlmConfig(
+        kind="anthropic",
+        base_url=base_url,
+        model="claude",
+        api_key="test-key",
+        chat_path=chat_path,
+    )
+    adapter = AnthropicAdapter(LlmHttpOptions(max_output_tokens=1024))
+    assert await adapter.chat(config, "rules", "hello") == "# Title\nText"
+
+
+@pytest.mark.asyncio
+async def test_anthropic_catalog_uses_standard_path_and_version(mock_http):
+    def handler(request):
+        assert request.url.path == "/proxy/v1/models"
+        assert request.headers["custom-api-key"] == "test-key"
+        assert request.headers["anthropic-version"] == "2023-06-01"
+        return httpx.Response(200, json={"data": [{"id": "claude"}]})
+
+    mock_http(handler)
+    config = LlmConfig(
+        kind="anthropic",
+        base_url="https://provider.test/proxy",
+        model="claude",
+        api_key="test-key",
+        api_key_header="custom-api-key",
+        chat_path="/custom/messages",
+    )
+    adapter = AnthropicAdapter(LlmHttpOptions())
+    assert await adapter.list_models(config) == ["claude"]
+    assert await adapter.ping(config) == (True, None)

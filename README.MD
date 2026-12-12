@@ -88,7 +88,7 @@ OpenAPI — `/readme/openapi.json`, Redoc — `/readme/redoc`.
 | GET | `/readme/services/{serviceId}/settings` | authenticated | настройки; без строки — `configured=false` + дефолты |
 | PUT | `/readme/services/{serviceId}/settings` | ADMIN | upsert настроек |
 | GET | `/readme/services/{serviceId}/readme` | authenticated | последний **закоммиченный** README |
-| GET | `/readme/services/{serviceId}/generations` | authenticated | история · `?limit=20&offset=0` (max 100) |
+| GET | `/readme/services/{serviceId}/generations` | authenticated | история · `?limit=20&offset=0` (max 100); общее количество — заголовок `X-Total-Count` |
 | GET | `/readme/generations/{id}` | authenticated | content, originalContent, diff, review, sources, commit |
 | GET | `/readme/generations/{id}/diff` | authenticated | unified diff (`text/plain`) |
 | GET | `/readme/generations/{id}/events` | authenticated | журнал событий генерации · `?limit=200` (max 500) |
@@ -107,6 +107,7 @@ OpenAPI — `/readme/openapi.json`, Redoc — `/readme/redoc`.
 | POST | `/readme/templates/validate` | ADMIN | проверить Jinja2-синтаксис |
 | GET | `/readme/llm/providers` | ADMIN | провайдеры (ключ только маской); `?include_inactive=true` |
 | GET | `/readme/llm/providers/{id}` | ADMIN | провайдер |
+| POST | `/readme/llm/providers/discover-models` | ADMIN | получить список ID моделей через API провайдера |
 | POST | `/readme/llm/providers` | ADMIN | создать (ключ шифруется AES-256-GCM) |
 | PUT/PATCH | `/readme/llm/providers/{id}` | ADMIN | изменить / заменить / очистить ключ |
 | DELETE | `/readme/llm/providers/{id}` | ADMIN | мягко деактивировать |
@@ -167,6 +168,27 @@ Listener и Celery worker не имеют пользовательской се�
 | `LLM_API_BASE_URL` / `LLM_API_MODEL` / `LLM_API_KEY` | OpenAI-compatible | fallback-провайдер |
 | `README_COMMIT_AUTHOR_NAME/EMAIL` | `DevGate` / `devgate@devgate.local` | автор коммита |
 | `README_SERVICE_TOKEN_TTL_S` | `3600` | TTL service-токена |
+
+В карточке провайдера `model` задаёт модель по умолчанию, а `models` содержит список
+сохранённых моделей. Каталог загружается через `GET …/v1/models` для OpenAI-compatible
+`GET …/v1/models` для Anthropic и `GET …/api/tags` для Ollama. Можно также добавить ID вручную. Наличие модели
+в каталоге само по себе не подтверждает доступ к генерации.
+
+В настройках README поле `model` выбирает модель указанного провайдера для авто и
+ручной генерации. Ручной запуск может её переопределить. Если модель нигде не
+выбрана явно, используется модель провайдера по умолчанию.
+
+Поле `apiKeyHeader` задаёт имя заголовка, например `x-api-key`. В этом режиме DevGate
+отправляет ключ как значение заголовка без префикса `Bearer` в запросах каталога,
+проверки подключения и генерации. Если поле пустое, OpenAI-compatible использует
+`Authorization: Bearer …`, Anthropic использует `x-api-key`, а Ollama обращается к API без ключа.
+
+Поле `chatPath` переопределяет путь запроса генерации. Оно добавляется к Base URL,
+включая его префикс. Каталог моделей и проверка подключения используют стандартный путь
+выбранного типа. Anthropic отправляет запросы через Messages API и добавляет
+`anthropic-version: 2023-06-01`. Для прокси PurpleSchool укажите тип `anthropic`,
+Base URL `https://app.purpleschool.ru/api-v2/public/ai-proxy/anthropic`,
+путь генерации `/v1/messages` и заголовок `x-api-key`.
 
 Провайдеры из БД имеют приоритет над env; ключи API в БД шифруются
 `README_CREDENTIALS_KEY` и наружу возвращаются только маской. Без ключа шифрования

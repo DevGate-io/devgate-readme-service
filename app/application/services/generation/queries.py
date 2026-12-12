@@ -35,6 +35,9 @@ class GenerationQueryService:
         rows = await uow.generations.list_for_service(service_id, limit=limit, offset=offset)
         return [generation_summary(row) for row in rows]
 
+    async def count_generations(self, uow: UnitOfWork, service_id: uuid.UUID) -> int:
+        return await uow.generations.count_for_service(service_id)
+
     async def get(self, uow: UnitOfWork, generation_id: uuid.UUID) -> GenerationResponse:
         return generation_response(await self._load(uow, generation_id))
 

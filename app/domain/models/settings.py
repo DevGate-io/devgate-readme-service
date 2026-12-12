@@ -42,6 +42,7 @@ class ReadmeSettings(Base):
     template_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("readme_templates.id", ondelete="SET NULL"), nullable=True
     )
+    model: Mapped[str | None] = mapped_column(String(128), nullable=True)
     provider_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("llm_providers.id", ondelete="SET NULL"), nullable=True
     )

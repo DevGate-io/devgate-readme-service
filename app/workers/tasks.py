@@ -11,22 +11,27 @@ from app.workers.celery_app import celery_app
     max_retries=10,
 )
 def generate_readme_task(self: Any, generation_id: str) -> None:
+    asyncio.run(_run_generation(self, uuid.UUID(generation_id)))
+
+
+async def _run_generation(task: Any, generation_id: uuid.UUID) -> None:
     from app.container import get_container
     from app.domain.errors import GenerationLocked
 
-    runner = get_container().generation_runner
-    parsed_id = uuid.UUID(generation_id)
+    container = get_container()
+    runner = container.generation_runner
     try:
-        asyncio.run(runner.run(parsed_id))
+        await runner.run(generation_id)
     except GenerationLocked as exc:
         # Another worker owns the service/branch lock; retry instead of failing.
-        if self.request.retries >= self.max_retries:
-            asyncio.run(
-                runner.mark_failed(
-                    parsed_id,
-                    "generation_locked",
-                    "generation could not acquire the service/branch lock",
-                )
+        if task.request.retries >= task.max_retries:
+            await runner.mark_failed(
+                generation_id,
+                "generation_locked",
+                "generation could not acquire the service/branch lock",
             )
             return
-        raise self.retry(exc=exc, countdown=60) from exc
+        raise task.retry(exc=exc, countdown=60) from exc
+    finally:
+        # The container is cached per process, but each Celery task has its own loop.
+        await container.database.dispose()

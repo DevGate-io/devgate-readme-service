@@ -22,6 +22,23 @@ class GenerationFactory:
         if not branch:
             raise GenerationError("branch_not_configured")
 
+        provider_id = order.provider_id or settings.provider_id
+        model = order.model
+        if model is None and provider_id == settings.provider_id:
+            model = settings.model
+        if model is not None:
+            provider = (
+                await uow.providers.get_active(provider_id)
+                if provider_id
+                else await uow.providers.find_default()
+            )
+            if provider is None or model not in provider.available_models:
+                raise GenerationError(
+                    "model_not_configured", "Model is not saved for the selected provider"
+                )
+
+            provider_id = provider.id
+
         generation = ReadmeGeneration.queue(
             service_id=settings.service_id,
             branch=branch,
@@ -32,7 +49,8 @@ class GenerationFactory:
             created_by=order.created_by,
             commit_requested=order.commit_requested and not settings.review_required,
             template_id=order.template_id or settings.template_id,
-            provider_id=order.provider_id or settings.provider_id,
+            provider_id=provider_id,
+            requested_model=model,
         )
         uow.generations.add(generation)
         await uow.flush()

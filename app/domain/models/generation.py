@@ -190,6 +190,7 @@ class ReadmeGeneration(Base):
     branch: Mapped[str] = mapped_column(String(255), nullable=False)
     version: Mapped[int] = mapped_column(Integer, nullable=False)
     sources: Mapped[dict[str, Any] | None] = optional_json()
+    requested_model: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_by: Mapped[str] = mapped_column(String(255), nullable=False)
     created_at: Mapped[datetime] = created_at()
 
@@ -257,6 +258,7 @@ class ReadmeGeneration(Base):
         commit_requested: bool,
         template_id: uuid.UUID | None = None,
         provider_id: uuid.UUID | None = None,
+        requested_model: str | None = None,
     ) -> "ReadmeGeneration":
         return cls(
             service_id=service_id,
@@ -275,6 +277,7 @@ class ReadmeGeneration(Base):
             ),
             llm=GenerationLlmSnapshot(provider_id=provider_id) if provider_id else None,
             created_by=created_by,
+            requested_model=requested_model,
         )
 
     # ---- read model ----------------------------------------------------------------

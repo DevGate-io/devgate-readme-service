@@ -617,3 +617,37 @@ async def test_cancel_push_prevents_legacy_commit(
         for event in e2e.journal.events
         if event["generation_id"] == generation_id
     )
+
+
+@pytest.mark.asyncio
+async def test_model_choice_for_push_and_manual_run(e2e, api, session_factory, llm, published):
+    created = await api.post(
+        "/readme/llm/providers",
+        json={
+            "name": "Multiple models",
+            "kind": "openai",
+            "baseUrl": "https://example.com/v1",
+            "model": "default",
+            "models": ["push-model", "manual-model"],
+        },
+    )
+    provider_id = uuid.UUID(created.json()["id"])
+    await _create_settings(session_factory, provider_id=provider_id, model="push-model")
+    used_models = []
+
+    async def chat(config, _system, _user):
+        used_models.append(config.model)
+        return _readme()
+
+    llm.chat = chat
+    await e2e.push_service.process(_push(after="a" * 40, delivery_id="with-model"))
+    await e2e.generation_runner.run(published[-1])
+
+    endpoint = f"/readme/services/{SERVICE_ID}/generate"
+    rejected = await api.post(endpoint, json={"model": "unknown-model"})
+    assert rejected.status_code == 409
+
+    accepted = await api.post(endpoint, json={"model": "manual-model"})
+    assert accepted.status_code == 202
+    await e2e.generation_runner.run(published[-1])
+    assert used_models == ["push-model", "manual-model"]

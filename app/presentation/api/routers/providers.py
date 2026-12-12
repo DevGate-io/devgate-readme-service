@@ -4,6 +4,7 @@ from fastapi import APIRouter, Query, Response, status
 
 from app.application.dto.providers import (
     ProviderCreate,
+    ProviderDiscovery,
     ProviderResponse,
     ProviderTestResponse,
     ProviderUpdate,
@@ -26,6 +27,16 @@ async def list_providers_endpoint(
     include_inactive: bool = Query(default=False),
 ) -> list[ProviderResponse]:
     return await provider_service.list_providers(uow, include_inactive=include_inactive)
+
+
+@router.post("/llm/providers/discover-models", response_model=list[str])
+async def discover_provider_models_endpoint(
+    provider_service: ProviderServiceDep,
+    body: ProviderDiscovery,
+    uow: UnitOfWorkDep,
+    _user: AdminDep,
+) -> list[str]:
+    return await provider_service.discover_models(uow, body)
 
 
 @router.get("/llm/providers/{provider_id}", response_model=ProviderResponse)

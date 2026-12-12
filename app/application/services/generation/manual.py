@@ -78,6 +78,7 @@ class ManualGenerationService:
             commit=body.commit,
             template_id=body.template_id,
             provider_id=body.provider_id,
+            model=body.model,
             branch=body.branch,
         )
         return await self._create_and_dispatch(uow, settings.id, order)

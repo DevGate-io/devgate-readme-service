@@ -10,7 +10,7 @@ class OllamaAdapter(HttpLlmAdapter):
 
     async def chat(self, config: LlmConfig, system: str, user: str) -> str:
         data = await self._post_json(
-            f"{self._base(config)}/api/chat",
+            self._chat_url(config, f"{self._base(config)}/api/chat"),
             {
                 "model": config.model,
                 "messages": self._messages(system, user),
@@ -20,7 +20,7 @@ class OllamaAdapter(HttpLlmAdapter):
                     "num_predict": self._options.max_output_tokens,
                 },
             },
-            api_key=None,
+            config,
         )
         message = data.get("message")
         content = message.get("content") if isinstance(message, dict) else None
@@ -28,8 +28,13 @@ class OllamaAdapter(HttpLlmAdapter):
             raise LlmError("Ollama returned an empty response")
         return content
 
+    async def list_models(self, config: LlmConfig) -> list[str]:
+        return await self._list_model_ids(
+            f"{self._base(config)}/api/tags", config, collection="models", field="name"
+        )
+
     async def ping(self, config: LlmConfig) -> tuple[bool, str | None]:
-        return await self._get_ok(f"{self._base(config)}/api/tags")
+        return await self._get_ok(f"{self._base(config)}/api/tags", config)
 
     @staticmethod
     def _base(config: LlmConfig) -> str:
