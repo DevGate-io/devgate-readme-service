@@ -20,10 +20,12 @@ def create_app() -> FastAPI:
         redoc_url="/readme/redoc",
         openapi_url="/readme/openapi.json",
     )
+
     application.include_router(readme_router)
     application.include_router(health.router)
     application.include_router(metrics.router)
     register_exception_handlers(application)
+
     return application
 
 
