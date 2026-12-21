@@ -25,6 +25,7 @@ class GenerationOutcomes:
             generation.id, "failed", level="error", message=error, details={"reason": reason}
         )
         await self._audit.generation_failed(generation, stage=reason, error=error)
+        await self._audit.generation_finished(generation)
 
     async def skip(self, uow: UnitOfWork, generation: ReadmeGeneration, reason: str) -> None:
         generation.skip(reason)
@@ -33,3 +34,4 @@ class GenerationOutcomes:
         await self._journal.record(
             generation.id, "skipped", level="warning", message=reason, details={"reason": reason}
         )
+        await self._audit.generation_finished(generation)

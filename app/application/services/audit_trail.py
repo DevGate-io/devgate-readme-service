@@ -5,6 +5,7 @@ consumed by audit-service, whose ``Action`` enum mirrors these values).
 """
 
 from typing import Any
+from uuid import UUID
 
 from app.application.ports import AuditEvent, AuditPublisher
 from app.domain.constants import (
@@ -18,6 +19,7 @@ from app.domain.constants import (
     AUDIT_TEMPLATE_CREATED,
     AUDIT_TEMPLATE_DELETED,
     AUDIT_TEMPLATE_UPDATED,
+    SYSTEM_ACTOR,
 )
 from app.domain.models import ReadmeGeneration, ReadmeSettings, ReadmeTemplate
 
@@ -71,6 +73,29 @@ class AuditTrail:
         )
 
     # ---- generation run ------------------------------------------------------------
+
+    async def generation_finished(
+        self, generation: ReadmeGeneration, *, target_label: str | None = None
+    ) -> None:
+        if not generation.is_finished or generation.execution.trigger not in {"manual", "retry"}:
+            return
+        try:
+            initiator_id = str(UUID(generation.created_by))
+        except ValueError:
+            return
+        if initiator_id == SYSTEM_ACTOR:
+            return
+
+        await self._publisher.publish(
+            AuditEvent(
+                action=f"readme.run.{generation.execution.status}",
+                actor_id=initiator_id,
+                target_type="service",
+                target_id=generation.service_id,
+                target_label=target_label or str(generation.service_id),
+                notification_id=generation.id,
+            )
+        )
 
     async def generation_failed(
         self, generation: ReadmeGeneration, *, stage: str, error: str

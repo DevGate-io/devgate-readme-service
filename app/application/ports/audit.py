@@ -14,6 +14,7 @@ class AuditEvent:
     target_id: uuid.UUID | str
     target_label: str
     payload: Mapping[str, Any] = field(default_factory=dict)
+    notification_id: uuid.UUID | None = None
 
 
 class AuditPublisher(Protocol):

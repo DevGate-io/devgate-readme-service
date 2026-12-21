@@ -14,7 +14,8 @@ from app.domain.models import (
     ReadmeSettings,
 )
 
-MANUAL = GenerationOrder.manual("admin")
+INITIATOR = "a22d3910-8d75-4a80-a2ea-12c540735d54"
+MANUAL = GenerationOrder.manual(INITIATOR)
 
 
 def _facts() -> dict:
@@ -112,7 +113,14 @@ async def test_manual_generation_without_commit(
     assert [event.action for event in audit.events] == [
         "readme.generated",
         "readme.review.requested",
+        "readme.run.succeeded",
     ]
+    _, _, notification = audit.events
+    assert notification.notification_id == generation_id
+    assert notification.actor_id == INITIATOR
+    assert notification.target_id == service_id
+    assert notification.target_label == "Payments API"
+
     generated = audit.events[0]
     assert generated.target_type == "service"
     assert generated.target_label == "Payments API"
@@ -122,7 +130,7 @@ async def test_manual_generation_without_commit(
 
 @pytest.mark.asyncio
 async def test_running_generation_is_superseded_by_newer(
-    container, session_factory, monkeypatch, llm
+    container, session_factory, monkeypatch, llm, audit
 ):
     async def fake_collect(_self, _request):
         return CollectedContext(
@@ -171,6 +179,11 @@ async def test_running_generation_is_superseded_by_newer(
         assert old_row.review.status == "superseded"
         assert new_row.execution.status == "queued"
 
+    [notification] = audit.events
+    assert notification.action == "readme.run.skipped"
+    assert notification.notification_id == older_id
+    assert notification.actor_id == INITIATOR
+
 
 @pytest.mark.asyncio
 async def test_generation_validation_failure(container, session_factory, monkeypatch, llm, audit):
@@ -215,9 +228,13 @@ async def test_generation_validation_failure(container, session_factory, monkeyp
         assert row.execution.status == "failed"
         assert row.execution.skip_reason == "validation_failed"
 
-    failed = audit.events[-1]
+    failed, notification = audit.events[-2:]
     assert failed.action == "readme.generation.failed"
     assert failed.payload["stage"] == "validation_failed"
+    assert notification.action == "readme.run.failed"
+    assert notification.notification_id == generation_id
+    assert notification.actor_id == INITIATOR
+    assert notification.payload == {}
     # The LLM was asked once and then once more to repair the invalid answer.
     assert len(llm.calls) == 2
 

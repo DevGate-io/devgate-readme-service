@@ -344,6 +344,7 @@ async def test_push_to_commit_with_human_review(
     for expected in ("readme.generated", "readme.review.requested", "readme.review.approved"):
         assert expected in actions
     assert all("возвраты" not in str(event.payload) for event in audit.events)
+    assert all(event.notification_id is None for event in audit.events)
 
 
 @pytest.mark.asyncio

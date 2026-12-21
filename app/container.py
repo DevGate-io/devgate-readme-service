@@ -181,7 +181,9 @@ class Container:
 
         # ---- generation lifecycle ----------------------------------------------------
         self.generation_factory = GenerationFactory()
-        self.dispatcher = GenerationDispatcher(infra.task_queue, self.uow_factory, self.journal)
+        self.dispatcher = GenerationDispatcher(
+            infra.task_queue, self.uow_factory, self.journal, audit
+        )
         outcomes = GenerationOutcomes(audit, self.journal)
         self.commit_service = CommitService(
             infra.repository,
@@ -210,7 +212,7 @@ class Container:
             self.uow_factory, locks, pipeline, outcomes, audit, self.journal
         )
         self.manual_generations = ManualGenerationService(
-            self.generation_factory, self.dispatcher, followups, self.journal
+            self.generation_factory, self.dispatcher, followups, self.journal, audit
         )
         self.generation_queries = GenerationQueryService()
         self.metrics_service = MetricsService()

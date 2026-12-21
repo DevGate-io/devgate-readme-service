@@ -282,18 +282,19 @@ async def test_settings_lookup_is_scoped_by_service(api_client, session_factory)
 
 
 @pytest.mark.asyncio
-async def test_member_can_cancel_own_active_generation_only(api_client, session_factory):
+async def test_member_can_cancel_own_active_generation_only(api_client, session_factory, audit):
     from app.infrastructure.security.jwt import AuthenticatedUser
     from app.main import app
     from app.presentation.api.dependencies import require_auth
 
+    member_id = str(uuid.uuid4())
     app.dependency_overrides[require_auth] = lambda: AuthenticatedUser(
-        sub="member", user_id="member-id", role="MEMBER"
+        sub="member", user_id=member_id, role="MEMBER"
     )
     for owner, status, expected in (
-        ("member-id", "queued", 204),
-        ("another-member", "running", 404),
-        ("member-id", "succeeded", 409),
+        (member_id, "queued", 204),
+        (str(uuid.uuid4()), "running", 404),
+        (member_id, "succeeded", 409),
     ):
         async with session_factory() as session:
             generation = ReadmeGeneration(
@@ -311,6 +312,12 @@ async def test_member_can_cancel_own_active_generation_only(api_client, session_
         assert (await api_client.post(f"{url}/cancel")).status_code == expected
         result = await api_client.get(url)
         assert result.json()["status"] == ("cancelled" if expected == 204 else status)
+        if expected == 204:
+            assert (await api_client.post(f"{url}/cancel")).status_code == 204
+
+    [notification] = audit.events
+    assert notification.action == "readme.run.cancelled"
+    assert notification.actor_id == member_id
 
 
 @pytest.mark.asyncio

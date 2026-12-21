@@ -1,6 +1,7 @@
 import json
 import re
 import uuid
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -53,6 +54,33 @@ def test_payload_keeps_non_ascii_readable() -> None:
     body = RabbitAuditPublisher.serialize(_event(payload={"reason": "ошибка"}))
 
     assert "ошибка" in body["payload"]
+
+
+@pytest.mark.parametrize("direct", [True, False])
+async def test_publish_uses_separate_routing_for_direct_notification(monkeypatch, direct) -> None:
+    notification_id = uuid.uuid4() if direct else None
+    exchange = AsyncMock()
+    connection = AsyncMock()
+    connection.channel.return_value.declare_exchange.return_value = exchange
+    monkeypatch.setattr(
+        "app.infrastructure.messaging.audit.aio_pika.connect_robust",
+        AsyncMock(return_value=connection),
+    )
+
+    await RabbitAuditPublisher("amqp://localhost/").publish(
+        _event(notification_id=notification_id)
+    )
+
+    exchange.publish.assert_awaited_once()
+    published = exchange.publish.await_args
+    assert published.kwargs["routing_key"] == (
+        "readme.notification" if direct else "audit.routingKey"
+    )
+    body = json.loads(published.args[0].body)
+    if notification_id is not None:
+        assert body["notificationId"] == str(notification_id)
+    else:
+        assert "notificationId" not in body
 
 
 @pytest.mark.asyncio

@@ -183,7 +183,12 @@ async def test_dispatcher_records_publish_failure_without_duplicate_failed(conta
             raise RuntimeError("broker down")
 
     generation_id = await _queued_generation(container)
-    dispatcher = GenerationDispatcher(FailingQueue(), container.uow_factory, container.journal)
+    dispatcher = GenerationDispatcher(
+        FailingQueue(),
+        container.uow_factory,
+        container.journal,
+        AuditTrail(container.adapters.audit),
+    )
 
     with pytest.raises(GenerationError):
         await dispatcher.dispatch(generation_id, mark_failed=True)

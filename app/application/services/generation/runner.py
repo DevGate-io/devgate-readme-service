@@ -96,3 +96,4 @@ class GenerationRunner:
                 details={"reason": "internal_error"},
             )
             await self._audit.internal_failure(generation)
+            await self._audit.generation_finished(generation)

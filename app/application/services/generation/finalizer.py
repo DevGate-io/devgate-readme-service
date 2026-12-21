@@ -60,6 +60,7 @@ class DraftFinalizer:
         else:
             await self._complete_draft(uow, generation, settings, target_label)
         await uow.commit()
+        await self._audit.generation_finished(generation, target_label=target_label)
 
     async def _complete_draft(
         self,

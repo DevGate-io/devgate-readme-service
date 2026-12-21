@@ -19,6 +19,7 @@ class RabbitAuditPublisher:
 
     EXCHANGE = "audit.exchange"
     ROUTING_KEY = "audit.routingKey"
+    NOTIFICATION_ROUTING_KEY = "readme.notification"
 
     def __init__(self, amqp_url: str) -> None:
         self._amqp_url = amqp_url
@@ -27,7 +28,7 @@ class RabbitAuditPublisher:
         try:
             connection = await aio_pika.connect_robust(self._amqp_url)
             async with connection:
-                channel = await connection.channel()
+                channel = await connection.channel(on_return_raises=True)
                 exchange = await channel.declare_exchange(
                     self.EXCHANGE, aio_pika.ExchangeType.DIRECT, durable=True
                 )
@@ -37,7 +38,11 @@ class RabbitAuditPublisher:
                         content_type="application/json",
                         delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
                     ),
-                    routing_key=self.ROUTING_KEY,
+                    routing_key=(
+                        self.NOTIFICATION_ROUTING_KEY
+                        if event.notification_id is not None
+                        else self.ROUTING_KEY
+                    ),
                 )
         except Exception:
             logger.exception("Failed to publish audit event %s", event.action)
@@ -45,7 +50,7 @@ class RabbitAuditPublisher:
     @staticmethod
     def serialize(event: AuditEvent) -> dict[str, Any]:
         """``actorId`` must be a UUID and ``createdAt`` a ``LocalDateTime`` without offset."""
-        return {
+        message = {
             "action": event.action,
             "actorId": RabbitAuditPublisher._actor_uuid(event.actor_id),
             "target": {
@@ -56,6 +61,9 @@ class RabbitAuditPublisher:
             "payload": json.dumps(dict(event.payload), ensure_ascii=False),
             "createdAt": datetime.now(UTC).replace(tzinfo=None).isoformat(timespec="milliseconds"),
         }
+        if event.notification_id is not None:
+            message["notificationId"] = str(event.notification_id)
+        return message
 
     @staticmethod
     def _actor_uuid(value: str) -> str:
