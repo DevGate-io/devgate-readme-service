@@ -4,14 +4,14 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy import select
 
-from app.application.services.audit_trail import AuditTrail
-from app.application.services.generation import (
+from app.core.services.audit_trail import AuditTrail
+from app.core.services.generation import (
     GenerationDispatcher,
     GenerationOrder,
     GenerationOutcomes,
 )
-from app.application.services.generation.aborts import StepFailed, StepSkipped
-from app.application.services.generation.journal import SqlGenerationJournal
+from app.core.services.generation.aborts import StepFailed, StepSkipped
+from app.core.services.generation.journal import SqlGenerationJournal
 from app.domain.errors import GenerationError, GenerationLocked
 from app.domain.models import (
     GenerationCommit,

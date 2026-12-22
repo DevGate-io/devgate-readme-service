@@ -3,7 +3,7 @@ import uuid
 import pytest
 from sqlalchemy import select
 
-from app.application.services.commit import CommitGate
+from app.core.services.commit import CommitGate
 from app.domain.models import (
     GenerationCommit,
     GenerationDocument,

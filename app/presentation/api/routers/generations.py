@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, Query, Response, status
 
-from app.application.dto.generations import (
+from app.core.dto.generations import (
     CurrentReadmeResponse,
     GenerationAccepted,
     GenerationEventResponse,

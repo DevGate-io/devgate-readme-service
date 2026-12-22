@@ -3,9 +3,9 @@ import uuid
 import pytest
 from sqlalchemy import select
 
-from app.application.services.commit import CommitService
-from app.application.services.context import CollectedContext, ContextService
-from app.application.services.generation import GenerationOrder
+from app.core.services.commit import CommitService
+from app.core.services.context import CollectedContext, ContextService
+from app.core.services.generation import GenerationOrder
 from app.domain.models import (
     GenerationDocument,
     PushEvent,

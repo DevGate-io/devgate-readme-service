@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.application.metrics import (
+from app.core.metrics import (
     CommitFailureCount,
     DurationHistogram,
     GenerationCount,

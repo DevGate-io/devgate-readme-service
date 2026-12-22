@@ -66,7 +66,7 @@ cooldown 120 секунд. При включённом ревью `auto_commit` 
 | Слой | Каталог | Содержимое |
 |---|---|---|
 | Domain | `app/domain/` | агрегаты с поведением (`domain/models/`: переходы статусов генерации, правила ревью/коммита, политики настроек), `MarkdownValidator`, `ReadmeTemplateEngine` (sandboxed Jinja2), ошибки, enum'ы, value objects |
-| Application | `app/application/` | порты (`ports/`: репозитории + Unit of Work, LLM, аудит, очередь, блокировки, шлюзы), DTO, мапперы и use cases по пакетам: `generation/`, `commit/`, `context/`, `push/`, а также review/settings/template/provider-сервисы |
+| Application | `app/core` | порты (`ports/`: репозитории + Unit of Work, LLM, аудит, очередь, блокировки, шлюзы), DTO, мапперы и use cases по пакетам: `generation/`, `commit/`, `context/`, `push/`, а также review/settings/template/provider-сервисы |
 | Infrastructure | `app/infrastructure/` | адаптеры портов: SQLAlchemy UoW и репозитории, advisory lock, HTTP-клиенты catalog/integration/user, LLM-адаптеры (Ollama, OpenAI-compatible) за `LlmGateway`, RabbitMQ (audit/push), Celery-очередь, JWT/service-токен, AES-256-GCM |
 | Presentation | `app/presentation/api/` | FastAPI-роутеры по агрегатам, зависимости (контейнер, UoW, RBAC), обработчики доменных ошибок → `{"code","message"}` |
 | Bootstrap | `app/container.py`, `app/main.py`, `app/listener.py`, `workers/` | composition root (единственное место сборки зависимостей), фабрика приложения, entrypoint listener'а, Celery-задачи |

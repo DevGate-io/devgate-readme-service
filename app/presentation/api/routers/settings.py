@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter
 
-from app.application.dto.settings import SettingsResponse, SettingsUpsert
+from app.core.dto.settings import SettingsResponse, SettingsUpsert
 from app.presentation.api.dependencies import (
     AdminDep,
     AuthDep,

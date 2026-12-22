@@ -7,7 +7,7 @@ import sys
 from datetime import UTC, datetime
 from typing import Any
 
-from app.application.observability import current_log_context
+from app.core.observability import current_log_context
 
 SERVICE_NAME = "devgate-readme-service"
 

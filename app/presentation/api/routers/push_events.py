@@ -4,7 +4,7 @@ import uuid
 
 from fastapi import APIRouter, Query
 
-from app.application.dto.push_events import PushEventResponse
+from app.core.dto.push_events import PushEventResponse
 from app.presentation.api.dependencies import (
     AdminDep,
     PushEventQueriesDep,

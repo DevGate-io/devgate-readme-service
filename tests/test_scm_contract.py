@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from app.application.dto.scm import ScmPushMessage
+from app.core.dto.scm import ScmPushMessage
 from app.infrastructure.messaging import ScmPushConsumer, ScmQueueBinding
 
 GOLDEN = Path(__file__).parent / "fixtures" / "scm_push_message.json"

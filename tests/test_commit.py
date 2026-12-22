@@ -2,8 +2,8 @@ import uuid
 
 import pytest
 
-from app.application.services.audit_trail import AuditTrail
-from app.application.services.commit import CommitAuthor, CommitService
+from app.core.services.audit_trail import AuditTrail
+from app.core.services.commit import CommitAuthor, CommitService
 from app.domain.errors import GenerationError, UpstreamError
 from app.domain.models import (
     GenerationCommit,

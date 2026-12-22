@@ -7,8 +7,8 @@ from dataclasses import dataclass
 import aio_pika
 from pydantic import ValidationError
 
-from app.application.dto.scm import ScmPushMessage
-from app.application.services.push import PushService
+from app.core.dto.scm import ScmPushMessage
+from app.core.services.push import PushService
 
 logger = logging.getLogger(__name__)
 

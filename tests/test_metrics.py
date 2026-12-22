@@ -3,7 +3,7 @@ import uuid
 
 import pytest
 
-from app.application.metrics import (
+from app.core.metrics import (
     DURATION_BUCKETS_S,
     CommitFailureCount,
     DurationHistogram,

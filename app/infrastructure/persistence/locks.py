@@ -3,7 +3,7 @@
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from app.application.ports import DistributedLock
+from app.core.ports import DistributedLock
 
 
 class _NoopLock:

@@ -8,7 +8,7 @@ from uuid import UUID
 
 import aio_pika
 
-from app.application.ports import AuditEvent
+from app.core.ports import AuditEvent
 from app.domain.constants import SYSTEM_ACTOR
 
 logger = logging.getLogger(__name__)

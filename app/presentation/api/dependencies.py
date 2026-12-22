@@ -7,17 +7,17 @@ from typing import Annotated
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from app.application.ports import UnitOfWork
-from app.application.services.generation import (
+from app.core.ports import UnitOfWork
+from app.core.services.generation import (
     GenerationQueryService,
     ManualGenerationService,
 )
-from app.application.services.metrics import MetricsService
-from app.application.services.provider_service import ProviderService
-from app.application.services.push import PushEventQueryService
-from app.application.services.review_service import ReviewService
-from app.application.services.settings_service import SettingsService
-from app.application.services.template_service import TemplateService
+from app.core.services.metrics import MetricsService
+from app.core.services.provider_service import ProviderService
+from app.core.services.push import PushEventQueryService
+from app.core.services.review_service import ReviewService
+from app.core.services.settings_service import SettingsService
+from app.core.services.template_service import TemplateService
 from app.container import Container, get_container
 from app.domain.constants import REVIEWER_ROLES
 from app.domain.errors import AuthenticationError, BadRequestError, ForbiddenError

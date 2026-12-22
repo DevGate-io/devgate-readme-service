@@ -4,7 +4,7 @@ from typing import Any
 
 from fastapi import APIRouter, Query, Response, status
 
-from app.application.dto.templates import (
+from app.core.dto.templates import (
     TemplateCreate,
     TemplateResponse,
     TemplateUpdate,

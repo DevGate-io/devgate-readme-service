@@ -4,8 +4,8 @@ import uuid
 
 import pytest
 
-from app.application.dto.scm import PushActor, PushCommit, PushRepository, ScmPushMessage
-from app.application.services.push import BotIdentity, PushTriggerPolicy, RelevantChangesFilter
+from app.core.dto.scm import PushActor, PushCommit, PushRepository, ScmPushMessage
+from app.core.services.push import BotIdentity, PushTriggerPolicy, RelevantChangesFilter
 from app.domain.models import ReadmeSettings
 
 policy = PushTriggerPolicy(

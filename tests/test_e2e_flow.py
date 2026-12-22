@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 from sqlalchemy import select
 
-from app.application.dto.scm import PushActor, PushCommit, PushRepository, ScmPushMessage
+from app.core.dto.scm import PushActor, PushCommit, PushRepository, ScmPushMessage
 from app.domain.errors import UpstreamError, UpstreamNotFoundError
 from app.domain.models import PushEventTarget, ReadmeGeneration, ReadmeSettings
 

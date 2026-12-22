@@ -3,13 +3,13 @@ import uuid
 import pytest
 from sqlalchemy import select
 
-from app.application.dto.scm import (
+from app.core.dto.scm import (
     PushActor,
     PushCommit,
     PushRepository,
     ScmPushMessage,
 )
-from app.application.services.generation import GenerationDispatcher
+from app.core.services.generation import GenerationDispatcher
 from app.domain.models import PushEvent, PushEventTarget, ReadmeGeneration, ReadmeSettings
 
 
@@ -252,7 +252,7 @@ async def test_zero_cooldown_allows_back_to_back_generations(
 
 @pytest.mark.asyncio
 async def test_cooldown_counts_generations_of_any_trigger(container, session_factory, published):
-    from app.application.services.generation import GenerationOrder
+    from app.core.services.generation import GenerationOrder
 
     settings_id = await _settings(session_factory, cooldown_seconds=120)
     async with container.uow_factory() as uow:

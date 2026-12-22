@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, Query, Response, status
 
-from app.application.dto.providers import (
+from app.core.dto.providers import (
     ProviderCreate,
     ProviderDiscovery,
     ProviderResponse,

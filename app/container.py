@@ -8,7 +8,7 @@ knows concrete classes — tests replace adapters via ``dataclasses.replace``.
 from dataclasses import dataclass
 from functools import lru_cache
 
-from app.application.ports import (
+from app.core.ports import (
     AuditPublisher,
     CatalogGateway,
     GenerationJournal,
@@ -19,9 +19,9 @@ from app.application.ports import (
     TaskQueue,
     TeamDirectory,
 )
-from app.application.services.audit_trail import AuditTrail
-from app.application.services.commit import CommitAuthor, CommitGate, CommitService
-from app.application.services.context import (
+from app.core.services.audit_trail import AuditTrail
+from app.core.services.commit import CommitAuthor, CommitGate, CommitService
+from app.core.services.context import (
     CatalogContextLoader,
     CommandAnalyzer,
     ContextFileFetcher,
@@ -32,7 +32,7 @@ from app.application.services.context import (
     RepositoryAnalyzer,
     RepositoryContextLoader,
 )
-from app.application.services.generation import (
+from app.core.services.generation import (
     DraftFinalizer,
     EnvLlmDefaults,
     FollowUpScheduler,
@@ -50,9 +50,9 @@ from app.application.services.generation import (
     SqlGenerationJournal,
     TemplateResolver,
 )
-from app.application.services.metrics import MetricsService
-from app.application.services.provider_service import ProviderService
-from app.application.services.push import (
+from app.core.services.metrics import MetricsService
+from app.core.services.provider_service import ProviderService
+from app.core.services.push import (
     BotIdentity,
     PushEventQueryService,
     PushService,
@@ -60,9 +60,9 @@ from app.application.services.push import (
     PushTriggerPolicy,
     RelevantChangesFilter,
 )
-from app.application.services.review_service import ReviewService
-from app.application.services.settings_service import SettingsService
-from app.application.services.template_service import TemplateService
+from app.core.services.review_service import ReviewService
+from app.core.services.settings_service import SettingsService
+from app.core.services.template_service import TemplateService
 from app.config import Settings, get_settings
 from app.domain.content import MarkdownLimits, MarkdownValidator
 from app.domain.templates import ReadmeTemplateEngine

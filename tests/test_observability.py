@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from app.application.observability import current_log_context, log_context, log_stage
+from app.core.observability import current_log_context, log_context, log_stage
 from app.infrastructure.observability import JsonFormatter, configure_logging
 from app.infrastructure.observability.logging import redact
 

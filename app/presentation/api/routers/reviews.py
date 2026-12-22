@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter
 
-from app.application.dto.generations import (
+from app.core.dto.generations import (
     GenerationResponse,
     ReviewContentUpdate,
     ReviewDecision,

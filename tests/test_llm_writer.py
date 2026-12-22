@@ -1,9 +1,9 @@
 import pytest
 
-from app.application.services.generation import LlmReadmeWriter, ReadmePromptBuilder
-from app.application.services.generation.aborts import StepFailed
-from app.application.services.generation.prompts import PreparedPrompt
-from app.application.services.generation.resolvers import ResolvedProvider, ResolvedTemplate
+from app.core.services.generation import LlmReadmeWriter, ReadmePromptBuilder
+from app.core.services.generation.aborts import StepFailed
+from app.core.services.generation.prompts import PreparedPrompt
+from app.core.services.generation.resolvers import ResolvedProvider, ResolvedTemplate
 from app.domain.content import MarkdownLimits, MarkdownValidator
 from app.domain.errors import LlmError
 from app.domain.value_objects import LlmConfig

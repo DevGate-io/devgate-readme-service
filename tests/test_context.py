@@ -5,7 +5,7 @@ import uuid
 
 import pytest
 
-from app.application.services.context import (
+from app.core.services.context import (
     CatalogContextLoader,
     CommandAnalyzer,
     ContextFileFetcher,
@@ -20,7 +20,7 @@ from app.application.services.context import (
     RepositoryContextLoader,
     RepositoryRef,
 )
-from app.application.services.context.dependencies import DEFAULT_DEPENDENCY_PARSERS
+from app.core.services.context.dependencies import DEFAULT_DEPENDENCY_PARSERS
 from app.domain.errors import ContextError, UpstreamError
 
 FILES = {

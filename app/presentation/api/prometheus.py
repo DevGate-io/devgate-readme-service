@@ -2,7 +2,7 @@
 
 from collections.abc import Iterable, Mapping
 
-from app.application.metrics import DURATION_BUCKETS_S, MetricsSnapshot
+from app.core.metrics import DURATION_BUCKETS_S, MetricsSnapshot
 
 CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8"
 

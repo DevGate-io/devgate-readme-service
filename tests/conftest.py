@@ -19,8 +19,8 @@ import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.application.ports import AuditEvent
-from app.application.services.generation.aborts import StepSkipped
+from app.core.ports import AuditEvent
+from app.core.services.generation.aborts import StepSkipped
 from app.config import get_settings
 from app.container import Adapters, Container
 from app.domain.models import Base

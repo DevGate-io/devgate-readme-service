@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app.application.ports import AuditEvent
+from app.core.ports import AuditEvent
 from app.domain.constants import SYSTEM_ACTOR
 from app.infrastructure.messaging import RabbitAuditPublisher
 
