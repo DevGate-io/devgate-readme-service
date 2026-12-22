@@ -22,6 +22,7 @@ class AesGcmSecretCipher:
     def encrypt(self, plaintext: str) -> str:
         nonce = os.urandom(self.NONCE_BYTES)
         ciphertext = AESGCM(self._key()).encrypt(nonce, plaintext.encode("utf-8"), None)
+
         return base64.b64encode(nonce + ciphertext).decode("ascii")
 
     def decrypt(self, value: str) -> str:
